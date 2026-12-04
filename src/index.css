@@ -159,6 +159,14 @@
                disabled:cursor-not-allowed disabled:opacity-40;
     }
 
+    /* Ghost — no outline, for the least important action in a row. Every use
+       sets its own padding and size; this is the layout and the hover. */
+    .dtg-btn-ghost {
+        @apply inline-flex items-center justify-center gap-1.5 rounded-lg font-medium text-paper-soft
+               transition-colors hover:bg-white/[0.06]
+               disabled:cursor-not-allowed disabled:opacity-40;
+    }
+
     .dtg-btn-danger {
         @apply inline-flex items-center justify-center gap-2 rounded-lg border border-danger/40
                bg-danger/10 px-4 py-2.5 text-sm font-semibold text-danger transition-colors
@@ -196,6 +204,94 @@
     /* Status pill. Square-ish, hairline, no glow. */
     .dtg-chip {
         @apply inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-micro font-semibold uppercase tracking-wider;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+   Finance's purchase lines (purchasing/LineEditor)
+   ---------------------------------------------------------------------------
+   One row per line: a card while the editor's own box is narrow, a table row
+   once it is wide. It follows the box and not the window, because the same
+   editor fills the page on a tablet and sits beside the request on a desktop.
+   Tailwind 3 has no container variants without a plugin, hence plain CSS.
+   --------------------------------------------------------------------------- */
+
+.dtg-lines {
+    container-type: inline-size;
+}
+
+.dtg-lines-head {
+    display: none;
+}
+
+.dtg-lines-row {
+    display: grid;
+    /* Quantity and unit stay narrow, so a price in the hundreds of millions
+       fits beside them on a phone. */
+    grid-template-columns: 3.25rem 4rem minmax(0, 1fr) auto;
+    gap: 0.5rem;
+    align-items: start;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid rgb(255 255 255 / 0.08);
+    border-radius: 0.5rem;
+}
+
+.dtg-lines-row + .dtg-lines-row {
+    margin-top: 0.5rem;
+}
+
+.dtg-lines-type { grid-column: 1 / 4; grid-row: 1; }
+.dtg-lines-remove { grid-column: 4; grid-row: 1; }
+.dtg-lines-what { grid-column: 1 / -1; grid-row: 2; }
+.dtg-lines-qty { grid-column: 1; grid-row: 3; }
+.dtg-lines-unit { grid-column: 2; grid-row: 3; }
+.dtg-lines-price { grid-column: 3 / -1; grid-row: 3; }
+.dtg-lines-extra { grid-column: 1 / -1; grid-row: 4; }
+
+/* The type is three buttons on a card, and a select in a table cell. */
+.dtg-lines-type-select {
+    display: none;
+}
+
+@container (min-width: 41rem) {
+
+    .dtg-lines-head,
+    .dtg-lines-row {
+        grid-template-columns: 7rem minmax(0, 1fr) 3.5rem 4rem 9rem 1.25rem;
+    }
+
+    .dtg-lines-head {
+        display: grid;
+        gap: 0.5rem;
+        padding-bottom: 0.375rem;
+        border-bottom: 1px solid rgb(255 255 255 / 0.08);
+    }
+
+    .dtg-lines-row {
+        padding: 0.625rem 0;
+        border: 0;
+        border-bottom: 1px solid rgb(255 255 255 / 0.06);
+        border-radius: 0;
+    }
+
+    .dtg-lines-row + .dtg-lines-row {
+        margin-top: 0;
+    }
+
+    .dtg-lines-type { grid-column: 1; grid-row: 1; }
+    .dtg-lines-extra { grid-column: 1; grid-row: 2; }
+    .dtg-lines-what { grid-column: 2; grid-row: 1 / span 2; }
+    .dtg-lines-qty { grid-column: 3; grid-row: 1; }
+    .dtg-lines-unit { grid-column: 4; grid-row: 1; }
+    .dtg-lines-price { grid-column: 5; grid-row: 1 / span 2; }
+    .dtg-lines-remove { grid-column: 6; grid-row: 1; margin-top: 0.375rem; }
+
+    .dtg-lines-type-buttons {
+        display: none;
+    }
+
+    .dtg-lines-type-select {
+        display: block;
     }
 }
 

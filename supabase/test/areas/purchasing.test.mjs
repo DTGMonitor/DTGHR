@@ -3,6 +3,10 @@
 // purchases, the order and the checker, the GRN, the three-way match and the
 // linked finance request, vendors, assets from purchase lines, and the
 // notifications each step writes.
+//
+// Purchasing on pages (20261203000100): the view a page asks for, the actions
+// and document kinds of each view, declining in place of petty cash, and the
+// links notifications carry.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -85,16 +89,19 @@ export default async ({ db, step, tx, people }) => {
     const register = (id, body = {}) =>
         j(FIN, `public.purchases_register($1::uuid, $2::jsonb)`, [id, JSON.stringify({ budget_confirmed: true, ...body })]);
     const source = (id, body) => j(FIN, `public.purchases_source($1::uuid, $2::jsonb)`, [id, JSON.stringify(body)]);
-    const doc = (uid, id, kind, type = "application/pdf") =>
-        j(uid, `public.purchases_document_add($1::uuid, $2, $3, $4, $5, $6)`,
-            [id, kind, `${kind}.pdf`, type, 1000, `${id}/${randomUUID()}/${kind}.pdf`]);
+    // `view` is the page it is attached from; none means the role-first default.
+    const doc = (uid, id, kind, type = "application/pdf", view = null) =>
+        j(uid, `public.purchases_document_add($1::uuid, $2, $3, $4, $5, $6, $7::text)`,
+            [id, kind, `${kind}.pdf`, type, 1000, `${id}/${randomUUID()}/${kind}.pdf`, view]);
     const send = (id) => j(FIN, `public.purchases_send_for_approval($1::uuid)`, [id]);
     const approve = (id, who = PETER) => j(who, `public.purchases_approve($1::uuid, null)`, [id]);
     const order = (id, checker) => j(FIN, `public.purchases_issue_order($1::uuid, $2::uuid)`, [id, checker]);
     const receive = (uid, id, lines, matches = true, note = null) =>
         j(uid, `public.purchases_receive($1::uuid, $2::jsonb, $3, $4)`, [id, JSON.stringify(lines), matches, note]);
     const match = (id, inv) => j(FIN, `public.purchases_match($1::uuid, $2::jsonb)`, [id, JSON.stringify(inv)]);
-    const get = (uid, id) => j(uid, `public.purchases_get($1::uuid)`, [id]);
+    const get = (uid, id, view = null) => j(uid, `public.purchases_get($1::uuid, $2::text)`, [id, view]);
+    const decline = (id, reason, who = FIN) => j(who, `public.purchases_decline($1::uuid, $2::text)`, [id, reason]);
+    const migration = (name) => readFileSync(join(import.meta.dirname, "..", "..", "migrations", name), "utf8");
     const kinds = (p) => p.events.map((e) => e.kind);
     const notes = async (kind, user = null) =>
         (await db.query(`select * from public.notifications
@@ -186,7 +193,7 @@ export default async ({ db, step, tx, people }) => {
         eq(s.items.length, 1, "finance sees the items too");
     });
 
-    await step("purchasing: return goes back to draft; petty cash only at or below the limit", async () => {
+    await step("purchasing: return goes back to draft; a request that doesn't belong here is declined, with a reason", async () => {
         await reset();
         const a = await draft(REZA);
         await submit(REZA, a.id);
@@ -196,13 +203,50 @@ export default async ({ db, step, tx, people }) => {
         eq((await notes("purchase_returned", REZA)).length, 1, "requester told");
         await submit(REZA, a.id);
         eq((await notes("purchase_returned", REZA))[0].resolved_at !== null, true, "settled on resubmit");
-        const petty = (id, estimate) => j(FIN, `public.purchases_close_petty_cash($1::uuid, $2::numeric)`, [id, estimate]);
-        await fails(() => petty(a.id, 2000000), "PT422", /above the petty-cash limit/);
-        await fails(() => petty(a.id, null), "PT422", /estimate/);
-        const done = await petty(a.id, 350000);
-        eq([done.status, done.estimated_total], ["petty_cash", 350000], "petty");
-        eq((await get(REZA, a.id)).milestone.outcome, "petty_cash", "requester sees the outcome");
+
+        const why = "Under the petty-cash limit: buy it from petty cash";
+        await fails(() => decline(a.id, "  "), "PT422", /reason/);
+        await fails(() => decline(a.id, why, REZA), "PT403");
+        await fails(() => decline(a.id, why, PETER), "PT403");
+        const done = await decline(a.id, why);
+        eq([done.status, done.cancel_reason, done.shape], ["cancelled", why, "full"], "declined");
+        eq(kinds(done).filter((k) => k !== "returned"), ["created", "submitted", "submitted", "declined"], "history");
+        const m = (await get(REZA, a.id)).milestone;
+        eq([m.outcome, m.note, m.current], ["declined", why, "submitted"], "the requester sees why");
+        eq((await notes("purchase_submitted", FIN)).every((n) => n.resolved_at !== null), true, "finance's item settled");
+        const told = (await notes("purchase_closed", REZA)).at(-1).payload;
+        eq([told.headline.split(":")[0], told.note.text ?? told.note], ["Declined", why], "requester told");
         await fails(() => register(a.id), "PT409");
+        await fails(() => decline(a.id, why), "PT409");
+
+        // Declining is for a submitted request; a registered one is cancelled.
+        const b = await draft(REZA);
+        await submit(REZA, b.id);
+        await register(b.id);
+        await fails(() => decline(b.id, why), "PT409", /can't be declined/);
+        eq((await j(FIN, `public.purchases_cancel($1::uuid, 'No longer needed')`, [b.id])).status, "cancelled", "cancelled instead");
+        eq((await get(REZA, b.id)).milestone.outcome, "cancelled", "a cancel is not a decline");
+        await fails(() => j(FIN, `public.purchases_close_petty_cash($1::uuid, 1::numeric)`, [b.id]), "42883");
+    });
+
+    await step("purchasing: what was closed as petty cash before reads as declined, and keeps its history", async () => {
+        await reset();
+        const a = await draft(REZA);
+        await submit(REZA, a.id);
+        // As 20261017000100 left it: the status and its event.
+        await db.exec(`
+            alter table public.purchases drop constraint ck_purchases_status;
+            update public.purchases set status = 'petty_cash', estimated_total = 350000 where id = '${a.id}';
+            insert into public.purchase_events (purchase_id, kind, actor_name, from_status, to_status)
+            values ('${a.id}', 'petty_cash', 'Himawan', 'submitted', 'petty_cash');
+        `);
+        await db.exec(migration("20261203000100_purchasing_pages.sql"));
+        const f = await get(FIN, a.id);
+        eq([f.status, f.cancel_reason, f.cancelled_at !== null], ["cancelled", "Closed as petty cash", true], "converted");
+        eq(kinds(f), ["created", "submitted", "petty_cash"], "its event stays");
+        const m = (await get(REZA, a.id)).milestone;
+        eq([m.outcome, m.note], ["declined", "Closed as petty cash"], "the requester reads it as declined");
+        await fails(() => db.exec(`update public.purchases set status = 'petty_cash' where id = '${a.id}'`), "23514");
     });
 
     // --- routing ------------------------------------------------------------
@@ -454,6 +498,12 @@ export default async ({ db, step, tx, people }) => {
         const v = await vendor("PT Batal");
         const a = await draft(REZA);
         eq((await j(REZA, `public.purchases_cancel($1::uuid, null)`, [a.id])).status, "cancelled", "own draft");
+        // Submitted: the requester cancels; finance declines instead.
+        const s = await draft(REZA);
+        await submit(REZA, s.id);
+        await fails(() => j(FIN, `public.purchases_cancel($1::uuid, 'x')`, [s.id]), "PT409", /declined, not cancelled/);
+        const own = await j(REZA, `public.purchases_cancel($1::uuid, null)`, [s.id]);
+        eq([own.status, own.shape, own.milestone.outcome], ["cancelled", "requester", "cancelled"], "own submitted request");
         const b = await sourced(2000000, v);
         await fails(() => j(REZA, `public.purchases_cancel($1::uuid, 'x')`, [b.id]), "PT409");
         const q = (await get(FIN, b.id)).documents[0];
@@ -462,7 +512,8 @@ export default async ({ db, step, tx, people }) => {
         await approve(b.id);
         await order(b.id, CAHYA);
         await fails(() => j(FIN, `public.purchases_cancel($1::uuid, '')`, [b.id]), "PT422");
-        eq((await j(FIN, `public.purchases_cancel($1::uuid, 'Vendor can''t deliver')`, [b.id])).status, "cancelled", "ordered");
+        const gone = await j(FIN, `public.purchases_cancel($1::uuid, 'Vendor can''t deliver')`, [b.id]);
+        eq([gone.status, gone.shape], ["cancelled", "full"], "ordered");
         eq((await notes("purchase_check_needed", CAHYA))[0].resolved_at !== null, true, "checker settled");
         const c = await received(2000000, v);
         await fails(() => j(FIN, `public.purchases_cancel($1::uuid, 'late')`, [c.id]), "PT409");
@@ -486,6 +537,120 @@ export default async ({ db, step, tx, people }) => {
         await fails(() => get(DEWI, p.id), "PT404");
         await fails(() => j(DEWI, `public.purchases_list('{}'::jsonb)`), "PT404");
         eq((await j(REZA, `public.purchases_mine()`)).items.length, 1, "mine");
+        // The page asks for a view; holding it is checked here.
+        eq([mine.views, (await get(FIN, p.id)).views], [["requester"], ["full"]], "views");
+        await fails(() => get(REZA, p.id, "full"), "PT404");
+        await fails(() => get(REZA, p.id, "checker"), "PT404");
+        await fails(() => get(FIN, p.id, "requester"), "PT404");
+        await fails(() => get(DEWI, p.id, "requester"), "PT404");
+        await fails(() => get(REZA, p.id, "everything"), "PT404");
+    });
+
+    // --- the view follows the page, not the role ------------------------------
+
+    const REQUESTER_HIDDEN = ["vendor", "lines", "estimated_total", "approval_amount", "approved_amount", "checker",
+                              "finance_request", "tier", "route", "invoice", "paid_on", "cost_code"];
+
+    await step("pages: someone from finance follows their own request as a requester, and handles it from the register", async () => {
+        await reset();
+        const v = await vendor("PT Sendiri Juga");
+        const d = await draft(FIN, { title: "Finance's monitor" });
+        eq([d.shape, d.views, d.can], ["requester", ["requester", "full"], ["add_document", "cancel", "delete", "edit", "submit"]], "own draft");
+        eq((await get(FIN, d.id, "full")).can, [], "nothing to handle on a draft");
+        const s = await submit(FIN, d.id);
+        eq([s.shape, s.can], ["requester", ["add_document", "cancel"]], "submitted, as a requester");
+
+        // The register: finance's actions, and none of the requester's.
+        const full = await get(FIN, d.id, "full");
+        eq([full.shape, full.can], ["full", ["add_document", "decline", "register", "return"]], "from the register");
+        eq((await get(FIN, d.id)).shape, "full", "no view asked for: role first");
+        await register(d.id);
+        await source(d.id, { vendor_id: v.id, approval_amount: 2000000, related_party: false,
+                             lines: [line({ unit_price: 2000000 })] });
+
+        // My requests and the request page: general terms only.
+        const mine = (await j(FIN, `public.purchases_mine()`)).items;
+        const page = await get(FIN, d.id, "requester");
+        for (const copy of [mine[0], page]) {
+            eq([copy.shape, copy.can, copy.items.length], ["requester", [], 1], "requester copy");
+            for (const k of REQUESTER_HIDDEN) if (k in copy) throw new Error(`a finance requester sees ${k}`);
+        }
+        eq(page.events.map((e) => [e.kind, "actor_name" in e]), [["submitted", false]], "milestones only");
+        eq((await get(FIN, d.id, "full")).vendor.name, "PT Sendiri Juga", "the register still shows it all");
+
+        // The approver and the director the same.
+        for (const who of [PETER, DIRECTOR]) {
+            const own = await draft(who, { title: "Own" });
+            eq([own.shape, own.views], ["requester", ["requester", "full"]], "requester first on their own page");
+            eq((await j(who, `public.purchases_mine()`)).items[0].shape, "requester", "mine");
+        }
+    });
+
+    await step("pages: the checker's page shows no prices, whoever the checker is", async () => {
+        await reset();
+        const v = await vendor("PT Periksa");
+        const p = await sourced(2000000, v);
+        await send(p.id);
+        await approve(p.id);
+        const o = await order(p.id, PETER);
+        eq([o.shape, o.checker.id], ["full", PETER], "the approver is named");
+
+        const list = (await j(PETER, `public.purchases_to_check()`)).items;
+        const page = await get(PETER, p.id, "checker");
+        for (const copy of [list[0], page]) {
+            eq([copy.shape, copy.can, copy.lines[0].unit_price, copy.approved_amount, copy.vendor.bank_account_number],
+                ["checker", ["add_document", "receive"], undefined, undefined, undefined], "checker copy");
+        }
+        eq(page.views, ["full", "checker"], "both pages");
+        const reg = await get(PETER, p.id, "full");
+        eq([reg.can.includes("receive"), reg.approved_amount], [false, 2000000], "the register has prices and no GRN");
+
+        // The photo goes on from the check page; the handling page has nothing to attach for an approver.
+        await fails(() => doc(PETER, p.id, "delivery_photo", "image/jpeg"), "PT403");
+        const withPhoto = await doc(PETER, p.id, "delivery_photo", "image/jpeg", "checker");
+        eq([withPhoto.shape, withPhoto.documents.length], ["checker", 1], "attached as the checker");
+        const got = await receive(PETER, p.id, page.lines.map((l) => ({ line_id: l.id, qty_received: l.quantity })));
+        eq([got.status, got.shape, got.lines[0].unit_price], ["received", "checker", undefined], "the GRN returns the checker's copy");
+
+        // An ordinary checker: the same copy, and no other page.
+        const q = await sourced(2000000, await vendor("PT Periksa Dua"));
+        await send(q.id);
+        await approve(q.id);
+        await order(q.id, CAHYA);
+        const c = await get(CAHYA, q.id, "checker");
+        eq([c.shape, c.views, c.can, c.attachable], ["checker", ["checker"], ["add_document", "receive"], ["delivery_photo", "delivery_note"]], "Cahya");
+        await fails(() => get(CAHYA, q.id, "full"), "PT404");
+    });
+
+    await step("pages: what can be attached follows the page, and each copy lists it", async () => {
+        await reset();
+        const d = await draft(FIN, { title: "Finance's chair" });
+        eq(d.attachable, ["request", "approval_evidence"], "a requester's kinds, for finance too");
+        const a = await doc(FIN, d.id, "request", "application/pdf", "requester");
+        eq([a.shape, a.documents.map((x) => x.kind)], ["requester", ["request"]], "attached as a requester");
+        await fails(() => doc(FIN, d.id, "quote", "application/pdf", "requester"), "PT403");
+        await fails(() => doc(FIN, d.id, "quote"), "PT403"); // from the register: nothing goes on a draft
+        await fails(() => doc(FIN, d.id, "quote", "application/pdf", "full"), "PT403");
+        await fails(() => doc(FIN, d.id, "request", "application/pdf", "checker"), "PT404");
+        const del = await j(FIN, `public.purchases_document_delete($1::uuid, $2::uuid, 'requester')`, [d.id, a.documents[0].id]);
+        eq([del.purchase.shape, del.purchase.documents.length], ["requester", 0], "removed from the same page");
+
+        // A requester is not asked for a kind, and `other` is no longer theirs.
+        const r = await draft(REZA);
+        await fails(() => doc(REZA, r.id, "other"), "PT403");
+        await doc(REZA, r.id, "request");
+        await submit(REZA, r.id);
+        eq((await get(REZA, r.id)).attachable, ["request", "approval_evidence"], "while submitted too");
+
+        // Finance's handling page: every kind it lists is one the server takes.
+        const full = await get(FIN, r.id, "full");
+        eq(full.attachable.length, 11, "all kinds");
+        for (const kind of full.attachable) await doc(FIN, r.id, kind, "application/pdf", "full");
+        eq((await get(FIN, r.id, "full")).documents.length, 12, "all accepted");
+        eq((await get(REZA, r.id)).documents.length, 1, "the requester still sees only their own");
+        eq((await get(PETER, r.id, "full")).attachable, [], "the approver attaches nothing");
+        await register(r.id);
+        eq((await get(REZA, r.id)).attachable, [], "the requester's window has closed");
     });
 
     // --- vendors ------------------------------------------------------------
@@ -532,7 +697,8 @@ export default async ({ db, step, tx, people }) => {
         const waiting = await j(TONO, `public.assets_awaiting_registration()`);
         eq(waiting.map((w) => [w.reference, w.description, w.qty_received, w.registered]),
             [[p.reference, "ThinkPad T14", 1, 0]], "waiting");
-        eq((await notes("purchase_assets_to_register", TONO)).length, 1, "IT told");
+        const it = await notes("purchase_assets_to_register", TONO);
+        eq([it.length, it[0].payload.link.path], [1, "/equipment?tab=awaiting"], "IT told, with a link to their own list");
         const a = await j(TONO, `public.assets_register_from_line($1::uuid, '{}'::jsonb)`, [waiting[0].line_id]);
         eq([a.purchase_value, a.purchase.reference, a.purchase_date !== null], [14800000, p.reference, true], "asset");
         if (!a.events[0].body.includes(p.reference)) throw new Error(a.events[0].body);
@@ -557,12 +723,24 @@ export default async ({ db, step, tx, people }) => {
         await doc(FIN, p.id, "quote");
         await send(p.id);
         const ask = await notes("purchase_approval_needed", PETER);
-        eq([ask.length, ask[0].needs_action, ask[0].payload.link.path], [1, true, `/purchasing?open=${p.id}`], "Peter asked");
+        eq([ask.length, ask[0].needs_action, ask[0].payload.link.path], [1, true, `/purchasing/register/${p.id}`], "Peter asked");
         await approve(p.id);
         eq((await notes("purchase_approval_needed", PETER))[0].resolved_at !== null, true, "settled on approve");
         eq((await notes("purchase_decided", FIN)).length, 1, "finance told");
         eq((await notes("purchase_decided", REZA)).length, 0, "the requester gets the milestone instead");
         eq((await notes("purchase_decided", PETER)).length, 0, "Peter not told of his own decision");
+
+        // Each link opens the page its recipient uses.
+        await order(p.id, CAHYA);
+        const link = async (kind, user) => (await notes(kind, user)).at(-1).payload.link.path;
+        eq(await link("purchase_submitted", FIN), `/purchasing/register/${p.id}`, "finance: the handling page");
+        eq(await link("purchase_decided", FIN), `/purchasing/register/${p.id}`, "finance: the handling page");
+        eq(await link("purchase_check_needed", CAHYA), `/purchasing/check/${p.id}`, "the checker: the check page");
+        eq(await link("purchase_progress", REZA), `/purchasing/requests/${p.id}`, "the requester: their request page");
+        const b = await draft(REZA);
+        await submit(REZA, b.id);
+        await j(FIN, `public.purchases_return($1::uuid, 'Which model?')`, [b.id]);
+        eq(await link("purchase_returned", REZA), `/purchasing/requests/${b.id}`, "a return: their request page");
     });
 
     await step("purchasing: the requester hears milestones only, never the vendor, an amount or a name", async () => {
@@ -625,9 +803,11 @@ export default async ({ db, step, tx, people }) => {
         await fails(() => j(FIN, `public.vendors_change_bank($1::uuid, '{}'::jsonb, 'x')`, [v.id]), "PT403",
             /^Only the approver changes a vendor's bank account\.$/);
         await fails(() => j(FIN, `public.purchases_settings_update('{}'::jsonb)`), "PT403", /^Only the approver/);
-        const src = readFileSync(join(import.meta.dirname, "..", "..", "migrations", "20261017000100_purchasing_flow.sql"), "utf8");
-        const quoted = src.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").match(/'[^']*Peter[^']*'/g) ?? [];
-        eq(quoted, [], "no message names Peter");
+        for (const file of ["20261017000100_purchasing_flow.sql", "20261203000100_purchasing_pages.sql"]) {
+            const quoted = migration(file).split("\n").filter((l) => !l.trim().startsWith("--")).join("\n")
+                .match(/'[^']*Peter[^']*'/g) ?? [];
+            eq(quoted, [], `no message in ${file} names Peter`);
+        }
     });
 
     // --- re-running ---------------------------------------------------------
@@ -637,11 +817,15 @@ export default async ({ db, step, tx, people }) => {
         const a = await draft(REZA);
         await submit(REZA, a.id);
         await register(a.id);
-        await db.exec(readFileSync(join(import.meta.dirname, "..", "..", "migrations",
-            "20261017000100_purchasing_flow.sql"), "utf8"));
+        // Both, in order: the first puts the earlier signatures back beside the
+        // new ones, and the second takes them away again.
+        await db.exec(migration("20261017000100_purchasing_flow.sql"));
+        await db.exec(migration("20261203000100_purchasing_pages.sql"));
         const b = await draft(REZA);
         await submit(REZA, b.id);
         eq((await register(b.id)).reference, "PR-0002", "numbering kept");
+        eq((await get(REZA, b.id, "requester")).shape, "requester", "the view is still asked for");
+        await fails(() => j(FIN, `public.purchases_close_petty_cash($1::uuid, 1::numeric)`, [b.id]), "42883");
     });
 
     await reset();

@@ -245,7 +245,7 @@ export default function AssetDrawer({
                 {full && asset.purchase && (
                     <p className="text-sm text-paper-soft">
                         Bought on{" "}
-                        <Link to={`/purchasing?open=${asset.purchase.id}`} className="dtg-link font-mono text-xs">
+                        <Link to={`/purchasing/register/${asset.purchase.id}`} className="dtg-link font-mono text-xs">
                             {asset.purchase.reference}
                             {asset.purchase.order_number && ` / ${asset.purchase.order_number}`}
                         </Link>

@@ -3,8 +3,9 @@
 // Every rule -- who raises, registers, approves, orders and checks in, what
 // evidence each tier needs, the per-vendor-per-month count, and who sees
 // prices -- lives in the purchases_* and vendors_* Postgres functions
-// (supabase/migrations/20261017000100_purchasing_flow.sql). Attachments live
-// in the private Storage bucket `purchase-documents`, at
+// (supabase/migrations/20261017000100_purchasing_flow.sql, and
+// 20261203000100_purchasing_pages.sql for the view each page asks for).
+// Attachments live in the private Storage bucket `purchase-documents`, at
 // <purchase_id>/<uuid>/<filename>, recorded through purchases_document_add.
 import { route } from "@/lib/api";
 import { ApiError, rpc, supabase } from "@/lib/supabase";
@@ -52,7 +53,11 @@ route("GET", `${BASE}/to-check`, () => rpc("purchases_to_check"));
 route("GET", `${BASE}/settings`, () => rpc("purchases_settings"));
 route("PUT", `${BASE}/settings`, ({ body }) => rpc("purchases_settings_update", { p: asBody(body) }));
 
-route("GET", `${BASE}/:id`, ({ path }) => rpc("purchases_get", { p_id: path.id }));
+// `view` is the page that asks: requester, full or checker. Without one the
+// server chooses by role, which is what an old ?open= link needs.
+route("GET", `${BASE}/:id`, ({ path, query }) =>
+    rpc("purchases_get", { p_id: path.id, p_view: query.view ?? null }),
+);
 route("GET", `${BASE}/:id/checkers`, ({ path }) => rpc("purchases_checker_candidates", { p_id: path.id }));
 
 // ── The requester ───────────────────────────────────────────────────────
@@ -77,10 +82,9 @@ route("POST", `${BASE}/:id/register`, ({ path, body }) =>
 route("POST", `${BASE}/:id/return`, ({ path, body }) =>
     rpc("purchases_return", { p_id: path.id, p_note: text(asBody(body).note) }),
 );
-route("POST", `${BASE}/:id/petty-cash`, ({ path, body }) => {
-    const estimate = Number(asBody(body).estimate);
-    return rpc("purchases_close_petty_cash", { p_id: path.id, p_estimate: Number.isFinite(estimate) ? estimate : null });
-});
+route("POST", `${BASE}/:id/decline`, ({ path, body }) =>
+    rpc("purchases_decline", { p_id: path.id, p_reason: text(asBody(body).reason) }),
+);
 route("POST", `${BASE}/:id/source`, ({ path, body }) =>
     rpc("purchases_source", { p_id: path.id, p: asBody(body) }),
 );
@@ -138,6 +142,7 @@ route("POST", `${BASE}/:id/receive`, ({ path, body }) => {
 route("POST", `${BASE}/:id/documents`, async ({ path, body }) => {
     const file = body instanceof FormData ? body.get("file") : null;
     const kind = body instanceof FormData ? String(body.get("kind") ?? "") : "";
+    const view = body instanceof FormData ? text(body.get("view")) : null;
     if (!(file instanceof File)) throw new ApiError("Choose a file to upload.", 422);
     const ext = ALLOWED_TYPES[file.type];
     if (!ext) throw new ApiError("Upload a PDF, an image, or a Word or Excel document.", 415);
@@ -169,6 +174,7 @@ route("POST", `${BASE}/:id/documents`, async ({ path, body }) => {
             p_content_type: file.type,
             p_byte_size: file.size,
             p_storage_path: storagePath,
+            p_view: view,
         });
     } catch (err) {
         await removeObjects([storagePath]);
@@ -186,10 +192,11 @@ route("GET", `${BASE}/:id/documents/:docId`, async ({ path }) => {
     return data.type === doc.content_type ? data : new Blob([data], { type: doc.content_type });
 });
 
-route("DELETE", `${BASE}/:id/documents/:docId`, async ({ path }) => {
+route("DELETE", `${BASE}/:id/documents/:docId`, async ({ path, query }) => {
     const out = await rpc<{ purchase: unknown; storage_path: string }>("purchases_document_delete", {
         p_purchase_id: path.id,
         p_document_id: path.docId,
+        p_view: query.view ?? null,
     });
     await removeObjects([out.storage_path]);
     return out.purchase;
