@@ -74,12 +74,12 @@ const CAPABILITIES: Capability[] = [
     {
         key: "is_management_role",
         label: "Management",
-        help: "Reads the staff directory, and is eligible for an annual bonus.",
+        help: "Reads the staff directory, sees both the crew's and the office-day staff's roster, and is eligible for an annual bonus.",
     },
     {
         key: "is_backup_engineer",
         label: "Back-up engineer",
-        help: "Office-day staff covering the roster; adds the rotating crew's schedule to their view. On the payroll, a month they cover shifts is invoiced to the client as service labour; a month they do not is the company's own overhead.",
+        help: "Office-day staff covering the roster. In a month they hold a shift, they see the crew's roster and the crew sees theirs. On the payroll, a month they cover shifts is invoiced to the client as service labour; a month they do not is the company's own overhead.",
     },
     {
         key: "study_leave_eligible",

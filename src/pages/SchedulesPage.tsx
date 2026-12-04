@@ -23,6 +23,7 @@ import ShiftLegend from "@/components/schedules/ShiftLegend";
 import ApprovalsPanel from "@/components/schedules/ApprovalsPanel";
 import RosterPatternModal from "@/components/schedules/RosterPatternModal";
 import { isoDate } from "@/lib/dates";
+import { useShiftCodes } from "@/lib/useShiftCodes";
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                           */
@@ -49,6 +50,7 @@ interface OpenCell {
 export default function SchedulesPage() {
     const { user } = useAuth();
     const isAdmin = user?.is_superuser ?? false;
+    const { rowOf } = useShiftCodes();
 
     const [schedules, setSchedules] = useState<WorkSchedule[]>([]);
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -250,10 +252,13 @@ export default function SchedulesPage() {
     /**
      * Rows to draw.
      *
-     * Everyone sees every active colleague's roster (20261013000100), but a
-     * colleague with no cells this month would be an empty row, so staff see
-     * only the people the month actually has. Administrators still see
-     * everybody, including people with no cells yet, so they can fill them in.
+     * Staff are sent the roster of their own work pattern, a back-up engineer
+     * and the crew each other's in a month the engineer covers, and Management
+     * both groups (20261204000100). The name list is not by month -- the crew's
+     * always carries the back-up engineers -- and a colleague with no cells
+     * this month would be an empty row, so staff see only the people the month
+     * actually has. Administrators still see everybody, including people with
+     * no cells yet, so they can fill them in.
      */
     const visibleEmployees = useMemo(() => {
         if (!detail) return employees;
@@ -285,19 +290,39 @@ export default function SchedulesPage() {
         });
     }, [visibleEmployees, detail, patternById]);
 
+    /**
+     * Back-up engineers holding a shift this month: the database's own test
+     * for who is on the crew's roster for it. Their row is office-day, and the
+     * only kind of office-day row the crew is shown, so the caption names it.
+     */
+    const coveringIds = useMemo(() => {
+        const backups = new Set(
+            employees.filter((e) => e.is_backup_engineer).map((e) => e.id),
+        );
+        const covering = new Set<string>();
+        for (const a of detail?.assignments ?? []) {
+            if (backups.has(a.employee_id) && rowOf(a.shift_code)?.is_field_day) {
+                covering.add(a.employee_id);
+            }
+        }
+        return covering;
+    }, [employees, detail, rowOf]);
+
     /** What this user is actually looking at, for the caption above the grid. */
     const viewSummary = useMemo(() => {
-        const counts = { roster: 0, office_day: 0 };
+        const counts = { roster: 0, office_day: 0, backup: 0 };
         for (const e of orderedEmployees) {
             const p = patternById.get(e.id);
             if (p === "roster") counts.roster += 1;
+            else if (p === "office_day" && coveringIds.has(e.id)) counts.backup += 1;
             else if (p === "office_day") counts.office_day += 1;
         }
         const parts: string[] = [];
         if (counts.roster) parts.push(`Roster · ${counts.roster}`);
         if (counts.office_day) parts.push(`Office day · ${counts.office_day}`);
+        if (counts.backup) parts.push(`Back-up · ${counts.backup}`);
         return parts.join("   ");
-    }, [orderedEmployees, patternById]);
+    }, [orderedEmployees, patternById, coveringIds]);
 
     const monthHolidays = detail?.holidays ?? [];
 
