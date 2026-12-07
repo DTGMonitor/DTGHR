@@ -37,6 +37,6 @@
 
 - [x] 4.1 Push the branch and hand over the compare link, with a pull request description that carries the after-merge steps below
 - [x] 4.2 As soon as it is merged, push the migration by hand from an up-to-date `main`: migrations enabled in `config.toml` for the push only, `migration list --remote`, `db push --remote --dry-run`, the push, then `git checkout supabase/config.toml`. Use `--include-all` if `20261203000100` is not yet live
-- [ ] 4.3 On live, as an office-day account: a published month shows no Adib, Aris or Lintang. As a crew account: no office-day rows, except the back-up engineer in a month she covers. As a Management account: both groups
-- [ ] 4.4 Tell staff that the roster now shows their own group only, and whom to ask if they need both
-- [ ] 4.5 On archive, rewrite the Purpose line of `openspec/specs/roster-visibility/spec.md`, which still says every member of staff sees the whole roster. The archive rides with the next pull request that has real changes
+- [x] 4.3 On live, as an office-day account: a published month shows no Adib, Aris or Lintang. As a crew account: no office-day rows, except the back-up engineer in a month she covers. As a Management account: both groups
+- [x] 4.4 Tell staff that the roster now shows their own group only, and whom to ask if they need both
+- [x] 4.5 On archive, rewrite the Purpose line of `openspec/specs/roster-visibility/spec.md`, which still says every member of staff sees the whole roster. The archive rides with the next pull request that has real changes
