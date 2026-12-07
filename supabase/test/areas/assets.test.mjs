@@ -606,9 +606,13 @@ export default async ({ db, step, tx, people }) => {
         await db.exec(readFileSync(join(import.meta.dirname, "..", "..", "migrations",
             "20261016000100_office_asset_register.sql"), "utf8"));
         // The purchasing flow redefines assets_serialise; replay it too, so the
-        // suites after this one see the current definition.
+        // suites after this one see the current definition. That replay puts
+        // the purchasing functions back as they first were, so the migration
+        // that changed them follows it.
         await db.exec(readFileSync(join(import.meta.dirname, "..", "..", "migrations",
             "20261017000100_purchasing_flow.sql"), "utf8"));
+        await db.exec(readFileSync(join(import.meta.dirname, "..", "..", "migrations",
+            "20261203000100_purchasing_pages.sql"), "utf8"));
         const n = await db.query(`select count(*)::int n from public.asset_categories`);
         if (n.rows[0].n !== 10) throw new Error(`${n.rows[0].n} categories`);
         if ((await register("LAP", "Second")).tag !== "DTG-LAP-0002") throw new Error("numbering reset");

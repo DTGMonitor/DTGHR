@@ -18,6 +18,9 @@ import FinanceRequestsPage from "@/pages/FinanceRequestsPage";
 import TicketsPage from "@/pages/TicketsPage";
 import AssetsPage from "@/pages/AssetsPage";
 import PurchasingPage from "@/pages/PurchasingPage";
+import PurchaseRequestPage from "@/pages/PurchaseRequestPage";
+import PurchaseHandlingPage from "@/pages/PurchaseHandlingPage";
+import PurchaseCheckPage from "@/pages/PurchaseCheckPage";
 import ContractsPage from "@/pages/ContractsPage";
 import MyScorecardPage from "@/pages/MyScorecardPage";
 import PayForecastPage from "@/pages/PayForecastPage";
@@ -68,6 +71,12 @@ export default function App() {
                             <Route path="/support" element={<TicketsPage />} />
                             <Route path="/equipment" element={<AssetsPage />} />
                             <Route path="/purchasing" element={<PurchasingPage />} />
+                            {/* One purchase, on the page of whoever is looking:
+                                its requester (":id" is "new" for a new request),
+                                the people who handle it, its checker. */}
+                            <Route path="/purchasing/requests/:id" element={<PurchaseRequestPage />} />
+                            <Route path="/purchasing/register/:id" element={<PurchaseHandlingPage />} />
+                            <Route path="/purchasing/check/:id" element={<PurchaseCheckPage />} />
                             <Route path="/investigations" element={<InvestigationsPage />} />
                             <Route path="/contracts" element={<ContractsPage />} />
                             <Route path="/my-scorecard" element={<MyScorecardPage />} />

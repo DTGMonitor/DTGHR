@@ -15,6 +15,7 @@ import {
     supabase,
     toApiError,
 } from "@/lib/supabase";
+import { clearAllStashes } from "@/lib/useStash";
 import type { UserResponse } from "@/types/auth";
 
 // ---------------------------------------------------------------------------
@@ -115,6 +116,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             queueMicrotask(async () => {
                 if (!mounted.current) return;
                 if (event === "SIGNED_OUT" || !session) {
+                    // Half-typed forms kept for the session go with the session.
+                    if (event === "SIGNED_OUT") clearAllStashes();
                     setSessionFacts(null);
                     setUser(null);
                     return;
@@ -219,6 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // to come straight back in.
     // -----------------------------------------------------------------------
     const logout = useCallback(() => {
+        clearAllStashes();
         setSessionFacts(null);
         setUser(null);
         void supabase.auth.signOut();

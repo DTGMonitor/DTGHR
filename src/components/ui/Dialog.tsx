@@ -44,6 +44,8 @@ interface PromptOptions extends Omit<ConfirmOptions, "tone"> {
     /** Refuse an empty answer, with the reason shown in place. */
     required?: boolean;
     multiline?: boolean;
+    /** Ready-made answers, each filled in with one click and still editable. */
+    suggestions?: string[];
     tone?: "default" | "danger";
 }
 
@@ -208,6 +210,19 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                                             className="dtg-input mt-1.5 w-full"
                                         />
                                     )}
+                                    {((options as PromptOptions).suggestions ?? []).map((s) => (
+                                        <button
+                                            key={s}
+                                            type="button"
+                                            onClick={() => {
+                                                setValue(s);
+                                                inputRef.current?.focus();
+                                            }}
+                                            className="mt-2 block w-full rounded-lg border border-white/10 px-3 py-1.5 text-left text-xs text-paper-soft transition hover:border-signal/40 hover:text-paper"
+                                        >
+                                            {s}
+                                        </button>
+                                    ))}
                                     {touched && emptyButRequired && (
                                         <span className="mt-1.5 block text-xs text-danger">
                                             This one is required.

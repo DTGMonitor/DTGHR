@@ -86,33 +86,147 @@ export default async ({ db, step, tx, people }) => {
     };
     const detail = async (uid, id = FEB) =>
         (await tx(uid, `select public.get_schedule_detail($1::uuid) j`, [id])).rows[0].j;
-    const names = async (uid) =>
-        new Set((await detail(uid)).assignments.map((a) => a.employee_name));
+    const names = async (uid, id = FEB) =>
+        new Set((await detail(uid, id)).assignments.map((a) => a.employee_name));
+
+    // Whose cells of a month a plain read of the table returns to this user.
+    const cellOwners = async (uid, id = FEB) =>
+        (await tx(uid, `select distinct employee_id from public.shift_assignments
+                         where schedule_id = $1`, [id])).rows.map((x) => x.employee_id);
 
     // --- visibility -------------------------------------------------------
-    // Everyone sees the whole roster (20261013000100); former staff, leave
-    // reasons and colleagues' balances stay an administrator's.
-    await step("office-day staff see the roster crew too", async () => {
+    // Staff see their own work pattern (20261204000100): the crew the crew,
+    // the office the office. A back-up engineer covering the roster and the
+    // crew see each other for that month, Management sees both groups, and
+    // finance has no exception. Former staff, leave reasons and colleagues'
+    // balances stay an administrator's.
+    await step("office-day staff cannot see the roster crew", async () => {
         const n = await names(U.OFFICE);
-        if (!n.has("Lintang Test")) throw new Error("an office-day engineer cannot see the crew");
+        if (n.has("Lintang Test")) throw new Error("an office-day engineer saw the crew");
+        if (!n.has("Nessy Test")) throw new Error("an office-day colleague is missing");
         if (!n.has("Bintang Test")) throw new Error("lost their own schedule");
     });
 
-    await step("the roster crew see the office-day staff too", async () => {
+    await step("the roster crew cannot see the office-day staff", async () => {
         const n = await names(U.CREW);
-        if (!n.has("Bintang Test")) throw new Error("a roster engineer cannot see the office-day staff");
+        if (n.has("Bintang Test")) throw new Error("a roster engineer saw the office-day staff");
+        if (n.has("Nessy Test")) throw new Error("the back-up engineer shows in an office month");
+        if (!n.has("Orphan Test")) throw new Error("a crew colleague is missing");
         if (!n.has("Lintang Test")) throw new Error("lost their own schedule");
     });
 
-    await step("the back-up engineer sees both, in any month", async () => {
-        // February: Nessy is on office days (D) -- the crew shows all the same.
-        const n = await names(U.BACKUP);
-        if (!n.has("Lintang Test") || !n.has("Nessy Test")) throw new Error([...n].join(","));
-        await db.exec(`update public.employees set is_backup_engineer = false where id = '${E.BACKUP}'`);
+    // February with Nessy covering: a night shift on the 2nd and, so that
+    // "her whole row" has something to mean, an office day on the 5th.
+    const nessyCovers = async (fn) => {
+        await db.exec(`update public.shift_assignments set shift_code = 'NS'
+                        where schedule_id = '${FEB}' and employee_id = '${E.BACKUP}';
+                       insert into public.shift_assignments (id, schedule_id, employee_id, date, shift_code)
+                       values (gen_random_uuid(), '${FEB}', '${E.BACKUP}', '2029-02-05', 'D');`);
         try {
-            if (!(await names(U.BACKUP)).has("Lintang Test")) throw new Error("the flag still decides");
+            await fn();
         } finally {
-            await db.exec(`update public.employees set is_backup_engineer = true where id = '${E.BACKUP}'`);
+            await db.exec(`delete from public.shift_assignments
+                            where schedule_id = '${FEB}' and employee_id = '${E.BACKUP}' and date = '2029-02-05';
+                           update public.shift_assignments set shift_code = 'D'
+                            where schedule_id = '${FEB}' and employee_id = '${E.BACKUP}';`);
+        }
+    };
+    const withoutBackupFlag = async (id, fn) => {
+        await db.exec(`update public.employees set is_backup_engineer = false where id = '${id}'`);
+        try {
+            await fn();
+        } finally {
+            await db.exec(`update public.employees set is_backup_engineer = true where id = '${id}'`);
+        }
+    };
+
+    await step("the back-up engineer sees the crew only in a month she works it", async () => {
+        // February: Nessy is on office days (D), flag or no flag -- no crew.
+        const off = await names(U.BACKUP);
+        if (off.has("Lintang Test")) throw new Error("the flag alone opened the roster");
+        if (!off.has("Nessy Test") || !off.has("Bintang Test")) throw new Error([...off].join(","));
+        if ((await cellOwners(U.BACKUP)).includes(E.CREW))
+            throw new Error("a plain table read showed the crew in an office month");
+
+        await nessyCovers(async () => {
+            const on = await names(U.BACKUP);
+            for (const x of ["Lintang Test", "Nessy Test", "Bintang Test"])
+                if (!on.has(x)) throw new Error(`covering, she cannot see ${x}`);
+            if (!(await cellOwners(U.BACKUP)).includes(E.CREW))
+                throw new Error("the table read disagrees with the detail");
+            // March holds none of her cells: covering February opens February only.
+            if ((await cellOwners(U.BACKUP, MAR)).includes(E.CREW))
+                throw new Error("covering one month opened another");
+
+            // Without the capability a shift does not open the crew's rows.
+            await withoutBackupFlag(E.BACKUP, async () => {
+                if ((await names(U.BACKUP)).has("Lintang Test")) throw new Error("clearing back-up kept the roster");
+            });
+        });
+    });
+
+    await step("the crew sees the back-up engineer's whole row in a month she works it", async () => {
+        await nessyCovers(async () => {
+            const d = await detail(U.CREW);
+            const hers = d.assignments.filter((a) => a.employee_id === E.BACKUP).map((a) => a.shift_code).sort();
+            if (hers.join(",") !== "D,NS") throw new Error(`her row to the crew: ${hers.join(",")}`);
+            const total = d.working_days.find((w) => w.employee_id === E.BACKUP);
+            if (total?.work_pattern !== "office_day") throw new Error("her totals row is missing");
+            if (d.assignments.some((a) => a.employee_id === E.OFFICE))
+                throw new Error("covering opened the rest of the office to the crew");
+
+            const owners = await cellOwners(U.CREW);
+            if (!owners.includes(E.BACKUP)) throw new Error("the table read disagrees with the detail");
+            if (owners.includes(E.OFFICE)) throw new Error("the table read showed the office");
+
+            // A shift without the capability shows the crew nothing of her.
+            await withoutBackupFlag(E.BACKUP, async () => {
+                if ((await names(U.CREW)).has("Nessy Test")) throw new Error("a shift alone showed her to the crew");
+                if ((await cellOwners(U.CREW)).includes(E.BACKUP)) throw new Error("the table read showed her");
+            });
+        });
+
+        // A month she holds only office days in: the crew sees nothing of her.
+        await db.exec(`insert into public.shift_assignments (id, schedule_id, employee_id, date, shift_code)
+                       values (gen_random_uuid(), '${MAR}', '${E.BACKUP}', '2029-03-05', 'D')`);
+        try {
+            if ((await names(U.CREW, MAR)).has("Nessy Test")) throw new Error("an office month showed her to the crew");
+            if ((await cellOwners(U.CREW, MAR)).includes(E.BACKUP)) throw new Error("the table read showed her");
+            if (!(await names(U.BACKUP, MAR)).has("Nessy Test")) throw new Error("she lost her own row");
+        } finally {
+            await db.exec(`delete from public.shift_assignments
+                            where schedule_id = '${MAR}' and employee_id = '${E.BACKUP}'`);
+        }
+    });
+
+    await step("Management sees both groups, and nothing more", async () => {
+        const leave = (await db.query(`insert into public.leave_requests
+                (id, employee_id, leave_type, start_date, end_date, days_requested, status)
+              values (gen_random_uuid(), $1, 'bereavement', '2029-02-20', '2029-02-21', 2, 'approved')
+              returning id`, [E.CREW])).rows[0].id;
+        await db.exec(`update public.employees set is_management_role = true where id = '${E.OFFICE}'`);
+        try {
+            const d = await detail(U.OFFICE);
+            const n = new Set(d.assignments.map((a) => a.employee_name));
+            for (const x of ["Bintang Test", "Nessy Test", "Lintang Test", "Orphan Test"])
+                if (!n.has(x)) throw new Error(`a manager cannot see ${x}`);
+            if (n.has("Isabella Test")) throw new Error("a manager saw a former employee");
+            if (d.leaves.length !== 0) throw new Error(`a manager got ${JSON.stringify(d.leaves)}`);
+            const balances = Object.fromEntries(d.working_days.map((w) => [w.employee_name, w.annual_leave_days]));
+            if (typeof balances["Bintang Test"] !== "number") throw new Error(`own balance ${balances["Bintang Test"]}`);
+            if (balances["Lintang Test"] !== null) throw new Error(`a colleague's balance ${balances["Lintang Test"]}`);
+
+            const owners = await cellOwners(U.OFFICE);
+            if (!owners.includes(E.CREW)) throw new Error("the table read disagrees with the detail");
+            if (owners.includes(E.FORMER)) throw new Error("the table read showed a former employee");
+            await expectError(() => detail(U.OFFICE, DRAFT), "PT404");
+
+            const list = (await tx(U.OFFICE, `select public.schedules_list_employees() j`)).rows[0].j;
+            if (!list.some((x) => x.id === E.CREW)) throw new Error("a manager's name list lacks the crew");
+            if (list.some((x) => x.id === E.FORMER)) throw new Error("a manager's name list holds a former employee");
+        } finally {
+            await db.exec(`update public.employees set is_management_role = false where id = '${E.OFFICE}'`);
+            await db.query(`delete from public.leave_requests where id = $1`, [leave]);
         }
     });
 
@@ -127,10 +241,13 @@ export default async ({ db, step, tx, people }) => {
         }
     });
 
-    await step("finance sees both schedules to price payroll", async () => {
+    await step("finance has no exception: office-day finance sees no crew", async () => {
+        // Payroll counts shift days in the database, not through this view.
         const n = await names(HIMAWAN);
-        if (!n.has("Lintang Test") || !n.has("Bintang Test")) throw new Error([...n].join(","));
+        if (!n.has("Bintang Test") || !n.has("Nessy Test")) throw new Error([...n].join(","));
+        if (n.has("Lintang Test")) throw new Error("finance saw the crew");
         if (n.has("Isabella Test")) throw new Error("finance saw a former employee");
+        if ((await cellOwners(HIMAWAN)).includes(E.CREW)) throw new Error("the table read showed the crew");
     });
 
     await step("totals carry the work pattern", async () => {
@@ -141,21 +258,27 @@ export default async ({ db, step, tx, people }) => {
         if (by["Nessy Test"] !== "office_day") throw new Error("back-up is still office-day staff");
     });
 
-    await step("RLS on shift_assignments: all active staff in published months, no drafts, no leavers", async () => {
-        const r = await tx(U.CREW, `select distinct employee_id from public.shift_assignments
-                                     where schedule_id = '${FEB}'`);
-        const ids = r.rows.map((x) => x.employee_id);
-        if (!ids.includes(E.OFFICE)) throw new Error("crew cannot read an office-day row");
-        if (!ids.includes(E.CREW)) throw new Error("crew lost their own row");
-        if (ids.includes(E.FORMER)) throw new Error("crew read a former employee's row");
+    await step("RLS on shift_assignments applies the same rule: no other group, no drafts, no leavers", async () => {
+        const crew = await cellOwners(U.CREW);
+        if (crew.includes(E.OFFICE)) throw new Error("crew read an office-day row");
+        if (crew.includes(E.BACKUP)) throw new Error("crew read the back-up engineer's row in an office month");
+        if (!crew.includes(E.CREW)) throw new Error("crew lost their own row");
+        if (!crew.includes(E.ORPHAN)) throw new Error("crew cannot read a crew colleague's row");
+        if (crew.includes(E.FORMER)) throw new Error("crew read a former employee's row");
+        const office = await cellOwners(U.OFFICE);
+        if (office.includes(E.CREW)) throw new Error("office-day staff read a crew row");
+        if (!office.includes(E.OFFICE) || !office.includes(E.BACKUP)) throw new Error("office-day staff lost the office");
+        if ((await cellOwners(U.NOBODY)).length !== 0) throw new Error("an account with no employee record read cells");
 
+        // A draft is nobody's but an administrator's, the row's own group included.
         await db.query(`insert into public.shift_assignments (id, schedule_id, employee_id, date, shift_code)
                         values (gen_random_uuid(), $1, $2, '2029-06-15', 'DS')
                         on conflict (schedule_id, employee_id, date) do nothing`, [DRAFT, E.CREW]);
         try {
-            const d = await tx(U.OFFICE, `select count(*)::int n from public.shift_assignments
-                                           where schedule_id = $1`, [DRAFT]);
+            const d = await tx(U.CREW, `select count(*)::int n from public.shift_assignments
+                                         where schedule_id = $1`, [DRAFT]);
             if (d.rows[0].n !== 0) throw new Error("a draft's cells were readable");
+            if (!(await cellOwners(DIRECTOR, DRAFT)).includes(E.CREW)) throw new Error("an administrator cannot read a draft");
         } finally {
             await db.query(`delete from public.shift_assignments
                              where schedule_id = $1 and employee_id = $2 and date = '2029-06-15'`, [DRAFT, E.CREW]);
@@ -167,7 +290,8 @@ export default async ({ db, step, tx, people }) => {
         try {
             const n = await names(U.OFFICE);
             if (!n.has("Bintang Test")) throw new Error("lost their own row");
-            if ((await names(U.CREW)).has("Bintang Test")) throw new Error("a colleague saw the leaver");
+            // Nessy is office-day too: it is the leaving, not the split, that hides him.
+            if ((await names(U.BACKUP)).has("Bintang Test")) throw new Error("a colleague saw the leaver");
         } finally {
             await db.exec(`update public.employees set is_active = true where id = '${E.OFFICE}'`);
         }
@@ -195,27 +319,52 @@ export default async ({ db, step, tx, people }) => {
         const staff = Object.fromEntries((await detail(U.OFFICE)).working_days
             .map((x) => [x.employee_name, x.annual_leave_days]));
         if (typeof staff["Bintang Test"] !== "number") throw new Error(`own balance ${staff["Bintang Test"]}`);
-        if (staff["Lintang Test"] !== null) throw new Error(`a colleague's balance ${staff["Lintang Test"]}`);
+        // Nessy, not Lintang: the crew is no longer in an office viewer's response.
+        if (staff["Nessy Test"] !== null) throw new Error(`a colleague's balance ${staff["Nessy Test"]}`);
+        if ("Lintang Test" in staff) throw new Error("the crew's totals reached an office viewer");
         const admin = (await detail(DIRECTOR)).working_days;
         if (admin.some((x) => typeof x.annual_leave_days !== "number"))
             throw new Error(`admin balances ${JSON.stringify(admin.map((x) => x.annual_leave_days))}`);
     });
 
-    await step("the grid's name list: everyone active, founders left out", async () => {
-        const all = (await tx(DIRECTOR, `select public.schedules_list_employees() j`)).rows[0].j;
-        const ids = all.map((x) => x.id);
-        if (ids.includes(E.FOUNDER)) throw new Error("a founder is a roster row");
-        if (ids.includes(E.FORMER)) throw new Error("a former employee is listed");
-        if (!ids.includes(E.CREW) || !ids.includes(E.OFFICE)) throw new Error("rows missing");
+    await step("the grid's name list is scoped, active only, founders left out", async () => {
+        const list = async (uid) => (await tx(uid, `select public.schedules_list_employees() j`)).rows[0].j;
+        const has = (rows, id) => rows.some((x) => x.id === id);
+
+        const all = await list(DIRECTOR);
+        if (has(all, E.FOUNDER)) throw new Error("a founder is a roster row");
+        if (has(all, E.FORMER)) throw new Error("a former employee is listed");
+        if (!has(all, E.CREW) || !has(all, E.OFFICE)) throw new Error("rows missing");
         const keys = Object.keys(all[0]).sort().join(",");
         if (keys !== "employee_id,first_name,id,is_backup_engineer,last_name,position,work_pattern")
             throw new Error(`shape ${keys}`);
-        const office = (await tx(U.OFFICE, `select public.schedules_list_employees() j`)).rows[0].j;
-        if (!office.some((x) => x.id === E.CREW)) throw new Error("office user lacks a crew name");
-        if (office.some((x) => x.id === E.FORMER)) throw new Error("office user got a former employee");
-        // An account not yet linked to a row is still staff: it sees the roster.
-        const nobody = (await tx(U.NOBODY, `select public.schedules_list_employees() j`)).rows[0].j;
-        if (!nobody.some((x) => x.id === E.CREW)) throw new Error("an unlinked account saw no names");
+
+        // The office: office-day staff and nobody else.
+        const office = await list(U.OFFICE);
+        if (!has(office, E.OFFICE) || !has(office, E.BACKUP)) throw new Error("office user lacks the office");
+        const strays = office.filter((x) => x.work_pattern !== "office_day");
+        if (strays.length) throw new Error(`office user got ${strays.map((x) => x.first_name).join(",")}`);
+
+        // The crew: the crew, and the back-up engineers by name -- in any
+        // month, because the list is loaded once. A name is not a row:
+        // February is an office month for Nessy, and none of her cells come.
+        const crew = await list(U.CREW);
+        if (!has(crew, E.CREW) || !has(crew, E.ORPHAN)) throw new Error("crew user lacks the crew");
+        if (!has(crew, E.BACKUP)) throw new Error("crew user lacks the back-up engineer's name");
+        const others = crew.filter((x) => x.work_pattern !== "roster" && !x.is_backup_engineer);
+        if (others.length) throw new Error(`crew user got ${others.map((x) => x.first_name).join(",")}`);
+        if (has(crew, E.FORMER)) throw new Error("crew user got a former employee");
+        if ((await detail(U.CREW)).assignments.some((a) => a.employee_id === E.BACKUP))
+            throw new Error("the back-up engineer's cells came with her name");
+
+        // The back-up engineer: the office and the crew's names.
+        const backup = await list(U.BACKUP);
+        if (!has(backup, E.OFFICE) || !has(backup, E.CREW)) throw new Error("back-up engineer lacks a name");
+
+        // An account with no employee record is given nothing.
+        const nobody = await list(U.NOBODY);
+        if (nobody.length !== 0) throw new Error(`an unlinked account got ${nobody.length} names`);
+        if ((await detail(U.NOBODY)).assignments.length !== 0) throw new Error("an unlinked account got rows");
     });
 
     await step("the period list pages, and hides drafts from employees", async () => {

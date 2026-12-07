@@ -376,7 +376,7 @@ function RequestCard({
                     {r.purchase && (
                         <Alert tone="info">
                             Pays purchase{" "}
-                            <Link to={`/purchasing?open=${r.purchase.id}`} className="font-mono font-semibold underline-offset-2 hover:underline">
+                            <Link to={`/purchasing/register/${r.purchase.id}`} className="font-mono font-semibold underline-offset-2 hover:underline">
                                 {r.purchase.reference}
                                 {r.purchase.order_number && ` / ${r.purchase.order_number}`}
                             </Link>

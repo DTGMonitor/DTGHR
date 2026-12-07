@@ -14,7 +14,6 @@ export const STATUS_CHIP: Record<PurchaseStatus, { label: string; cls: string }>
     matched: { label: "In payment", cls: "border-teal-500/40 bg-teal-500/10 text-teal-200" },
     paid: { label: "Paid", cls: "border-white/15 bg-white/[0.04] text-paper-soft" },
     cancelled: { label: "Cancelled", cls: "border-danger/40 bg-danger/10 text-danger" },
-    petty_cash: { label: "Petty cash", cls: "border-white/15 bg-white/[0.04] text-paper-soft" },
 };
 
 export const LINE_TYPE: Record<LineType, { label: string; hint: string }> = {
@@ -49,6 +48,8 @@ export const EVENT_LABEL: Record<string, string> = {
     submitted: "Submitted",
     returned: "Returned to the requester",
     registered: "Registered",
+    declined: "Declined",
+    // No longer written. Kept for purchases closed this way before declining replaced it.
     petty_cash: "Closed as petty cash",
     document_added: "Attached",
     document_removed: "Removed",
@@ -81,16 +82,19 @@ export const MILESTONES: { key: Milestone; label: string }[] = [
 
 export const OUTCOME: Record<Outcome, { label: string; tone: "warning" | "danger" | "info" }> = {
     returned: { label: "Returned to you", tone: "warning" },
+    declined: { label: "Declined", tone: "danger" },
     not_approved: { label: "Not approved", tone: "danger" },
     cancelled: { label: "Cancelled", tone: "danger" },
-    petty_cash: { label: "Petty cash", tone: "info" },
 };
+
+/** What finance fills in with one click when a request is small enough for petty cash. */
+export const PETTY_CASH_REASON = "Under the petty-cash limit: buy it from petty cash and bring the receipt to finance";
 
 /** One line for a requester's list: where it stands. */
 export const milestoneLabel = (m: { current: Milestone | null; outcome: Outcome | null }) =>
     m.outcome ? OUTCOME[m.outcome].label : m.current ? MILESTONES.find((x) => x.key === m.current)!.label : "Draft";
 
-export const rp =(value: number | null | undefined) =>
+export const rp = (value: number | null | undefined) =>
     value === null || value === undefined ? "—" : `Rp ${Number(value).toLocaleString("id-ID")}`;
 
 /** Today in the browser's time zone, as YYYY-MM-DD. */

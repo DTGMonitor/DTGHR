@@ -9,10 +9,13 @@ import api from "@/lib/api";
  * issues the order and names a checker, who records what arrived; finance
  * matches the invoice and the payment goes through a finance request.
  *
- * The server shapes each purchase for the caller -- `shape` is "full",
- * "requester" or "checker". The requester's copy is a tracking view (their
- * items, the milestone, their own attachments); a checker's copy has no
- * prices. `can` says what the caller may do next; the page only offers that.
+ * Each page asks for its own copy of a purchase -- `shape` is "requester",
+ * "full" or "checker" -- and the server checks the caller may have it. The
+ * requester's copy is a tracking view (their items, the milestone, their own
+ * attachments), whatever their role; a checker's copy has no prices. `can`,
+ * `attachable` and `views` say what the caller may do from that page, what
+ * they may attach there, and which other pages they may open. A page offers
+ * only that.
  */
 
 export type PurchaseStatus =
@@ -26,8 +29,7 @@ export type PurchaseStatus =
     | "amount_review"
     | "matched"
     | "paid"
-    | "cancelled"
-    | "petty_cash";
+    | "cancelled";
 
 export type LineType = "asset" | "inventory" | "expense";
 export type Tier = "simple" | "quotation" | "contract";
@@ -52,7 +54,7 @@ export type PurchaseAction =
     | "add_document"
     | "register"
     | "return"
-    | "close_petty_cash"
+    | "decline"
     | "source"
     | "send_for_approval"
     | "issue_order"
@@ -67,13 +69,15 @@ export type PurchaseAction =
     | "receive";
 
 export type Milestone = "submitted" | "approved" | "ordered" | "delivered" | "done";
-export type Outcome = "returned" | "not_approved" | "cancelled" | "petty_cash";
+export type Outcome = "returned" | "declined" | "not_approved" | "cancelled";
+/** The page a copy is for: the requester's, the handling page ("full"), or the checker's. */
+export type PurchaseView = "requester" | "full" | "checker";
 
 /** Where a purchase stands, in the requester's terms. */
 export interface PurchaseMilestone {
     current: Milestone | null;
     outcome: Outcome | null;
-    /** The note meant for the requester: why it was returned, not approved or cancelled. */
+    /** The note meant for the requester: why it was returned, declined, not approved or cancelled. */
     note: string | null;
     dates: Partial<Record<Milestone, string | null>>;
     outcome_at: string | null;
@@ -152,8 +156,13 @@ export interface Purchase {
     milestone: PurchaseMilestone;
     created_at: string;
     updated_at: string;
-    shape: "full" | "requester" | "checker";
+    shape: PurchaseView;
+    /** Every page the caller may open for this purchase. */
+    views: PurchaseView[];
+    /** What the caller may do next, from this page. */
     can: PurchaseAction[];
+    /** The document kinds the caller may attach from this page. */
+    attachable: DocumentKind[];
     documents: PurchaseDocument[];
     /** The requester's copy: milestones and outcome only, without an actor. */
     events: PurchaseEvent[];
@@ -274,7 +283,8 @@ export const purchaseService = {
     list: (filters: Record<string, string> = {}) => api.get<PurchaseList>(BASE, { params: filters }),
     mine: () => api.get<PurchaseList>(`${BASE}/mine`),
     toCheck: () => api.get<PurchaseList>(`${BASE}/to-check`),
-    get: (id: string) => api.get<Purchase>(`${BASE}/${id}`),
+    /** One purchase, as `view`'s page sees it. Without one, the caller's role decides. */
+    get: (id: string, view?: PurchaseView) => api.get<Purchase>(`${BASE}/${id}`, { params: { view } }),
     settings: () => api.get<PurchaseSettings>(`${BASE}/settings`),
     saveSettings: (s: { petty_cash_limit: number; simple_limit: number; quotation_limit: number }) =>
         api.put<PurchaseSettings>(`${BASE}/settings`, s),
@@ -298,7 +308,7 @@ export const purchaseService = {
         },
     ) => api.post<Purchase>(`${BASE}/${id}/register`, body),
     returnToRequester: (id: string, note: string) => api.post<Purchase>(`${BASE}/${id}/return`, { note }),
-    closePettyCash: (id: string, estimate: number) => api.post<Purchase>(`${BASE}/${id}/petty-cash`, { estimate }),
+    decline: (id: string, reason: string) => api.post<Purchase>(`${BASE}/${id}/decline`, { reason }),
     source: (id: string, body: Record<string, unknown>) => api.post<Purchase>(`${BASE}/${id}/source`, body),
     sendForApproval: (id: string) => api.post<Purchase>(`${BASE}/${id}/send`),
     issueOrder: (id: string, checkerId: string) => api.post<Purchase>(`${BASE}/${id}/order`, { checker_id: checkerId }),
@@ -323,13 +333,17 @@ export const purchaseService = {
         body: { lines: { line_id: string; qty_received: number; condition?: string }[]; matches: boolean; note?: string },
     ) => api.post<Purchase>(`${BASE}/${id}/receive`, body),
 
-    upload: (id: string, kind: DocumentKind, file: File) => {
+    // `view` is the page the file is attached or removed from: the server
+    // checks the kind against that page, and answers with that page's copy.
+    upload: (id: string, kind: DocumentKind, file: File, view?: PurchaseView) => {
         const form = new FormData();
         form.append("file", file);
         form.append("kind", kind);
+        if (view) form.append("view", view);
         return api.post<Purchase>(`${BASE}/${id}/documents`, form);
     },
-    removeDocument: (id: string, documentId: string) => api.delete<Purchase>(`${BASE}/${id}/documents/${documentId}`),
+    removeDocument: (id: string, documentId: string, view?: PurchaseView) =>
+        api.delete<Purchase>(`${BASE}/${id}/documents/${documentId}`, { params: { view } }),
     documentUrl: (id: string, documentId: string) => `${BASE}/${id}/documents/${documentId}`,
 
     awaitingAssets: () => api.get<AwaitingLine[]>("/assets/awaiting"),

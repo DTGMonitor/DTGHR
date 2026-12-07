@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, ShoppingCart } from "lucide-react";
 
 import Alert from "@/components/ui/Alert";
 import MoneyInput from "@/components/ui/MoneyInput";
 import Spinner from "@/components/ui/Spinner";
-import PurchaseDrawer from "@/components/purchasing/PurchaseDrawer";
-import RequestForm from "@/components/purchasing/RequestForm";
 import Vendors from "@/components/purchasing/Vendors";
 import { STATUS_CHIP, TIER_LABEL, day, detail, milestoneLabel, rp } from "@/components/purchasing/labels";
+import { NEW_REQUEST_PATH, pageFor, purchasePath } from "@/components/purchasing/paths";
 import { useAuth } from "@/contexts/AuthContext";
 import { useOpenParam } from "@/lib/useOpenParam";
 import {
@@ -16,6 +15,7 @@ import {
     type Purchase,
     type PurchaseSettings,
     type PurchaseStatus,
+    type PurchaseView,
 } from "@/services/purchaseService";
 
 /*
@@ -34,6 +34,12 @@ import {
  * requests and, when named, To check. Finance, the director and the approver
  * also get the register, the vendors and the settings, and the approver has
  * the approvals.
+ *
+ * This page is the lists. A purchase opens on a page of its own, and which
+ * one follows the list it was opened from: My requests the requester's page,
+ * To check the checker's, the register and the approvals the handling page.
+ * An address from before those pages existed (`?open=<id>`, in notifications
+ * and emails already sent) is forwarded to the right one.
  */
 
 type Tab = "mine" | "check" | "register" | "approvals" | "vendors" | "settings";
@@ -45,7 +51,10 @@ const STATUSES: { value: PurchaseStatus | "" | "open"; label: string }[] = [
         .filter((s) => s !== "draft")
         .map((s) => ({ value: s, label: STATUS_CHIP[s].label })),
 ];
-const CLOSED: PurchaseStatus[] = ["paid", "cancelled", "petty_cash"];
+const CLOSED: PurchaseStatus[] = ["paid", "cancelled"];
+
+/** The page a row opens: the one that belongs to its list. */
+const TAB_VIEW: Partial<Record<Tab, PurchaseView>> = { mine: "requester", check: "checker", register: "full", approvals: "full" };
 
 export default function PurchasingPage() {
     const { user } = useAuth();
@@ -59,8 +68,7 @@ export default function PurchasingPage() {
     const [error, setError] = useState<string | null>(null);
     const [params, setParams] = useSearchParams();
     const [openId, setOpenId] = useOpenParam("open");
-    const [open, setOpen] = useState<Purchase | null>(null);
-    const [form, setForm] = useState<{ editing: Purchase | null } | null>(null);
+    const navigate = useNavigate();
 
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState<PurchaseStatus | "" | "open">("open");
@@ -93,30 +101,30 @@ export default function PurchasingPage() {
         void load();
     }, [load]);
 
+    // An older link: find the page this person has for that purchase and go
+    // there, in place of this address. With no view asked for, the server
+    // answers by role, and the copy lists every page the caller may open.
     useEffect(() => {
-        if (!openId) {
-            setOpen(null);
-            return;
-        }
-        if (open?.id === openId) return;
+        if (!openId) return;
         let live = true;
+        const missing = () => {
+            if (!live) return;
+            setError("That purchase could not be found.");
+            setOpenId(null);
+        };
         purchaseService
             .get(openId)
-            .then((res) => live && setOpen(res.data))
-            .catch(() => {
+            .then((res) => {
                 if (!live) return;
-                setError("That purchase could not be found.");
-                setOpenId(null);
-            });
+                const page = pageFor(res.data);
+                if (page) navigate(page, { replace: true });
+                else missing();
+            })
+            .catch(missing);
         return () => {
             live = false;
         };
     }, [openId]);
-
-    const changed = (p: Purchase) => {
-        setOpen(p);
-        void load();
-    };
 
     const shown = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -161,10 +169,10 @@ export default function PurchasingPage() {
                     </p>
                 </div>
                 {tab === "mine" && (
-                    <button type="button" onClick={() => setForm({ editing: null })} className="dtg-btn-primary">
+                    <Link to={NEW_REQUEST_PATH} className="dtg-btn-primary">
                         <Plus className="h-4 w-4" />
                         New request
-                    </button>
+                    </Link>
                 )}
             </header>
 
@@ -194,6 +202,12 @@ export default function PurchasingPage() {
                 <div className="dtg-panel flex items-center gap-2.5 px-5 py-14 text-sm text-paper-soft">
                     <Spinner className="h-4 w-4 text-signal" />
                     Loading…
+                </div>
+            ) : openId ? (
+                // An older link is being forwarded to its page.
+                <div className="dtg-panel flex items-center gap-2.5 px-5 py-14 text-sm text-paper-soft">
+                    <Spinner className="h-4 w-4 text-signal" />
+                    Opening the purchase…
                 </div>
             ) : tab === "vendors" ? (
                 <Vendors />
@@ -243,35 +257,7 @@ export default function PurchasingPage() {
                             </div>
                         ) : null
                     }
-                    onOpen={setOpenId}
-                />
-            )}
-
-            {open && (
-                <PurchaseDrawer
-                    purchase={open}
-                    me={user?.id}
-                    role={role}
-                    settings={settings}
-                    onChange={changed}
-                    onEdit={(p) => setForm({ editing: p })}
-                    onDeleted={() => {
-                        setOpenId(null);
-                        void load();
-                    }}
-                    onClose={() => setOpenId(null)}
-                />
-            )}
-            {form && (
-                <RequestForm
-                    editing={form.editing}
-                    settings={settings}
-                    onSaved={(p) => {
-                        void load();
-                        setOpen(p);
-                        setOpenId(p.id);
-                    }}
-                    onClose={() => setForm(null)}
+                    view={TAB_VIEW[tab] ?? "full"}
                 />
             )}
         </div>
@@ -283,14 +269,16 @@ function PurchaseTable({
     full,
     empty,
     filters,
-    onOpen,
+    view,
 }: {
     items: Purchase[];
     full: boolean;
     empty: string;
     filters: React.ReactNode;
-    onOpen: (id: string) => void;
+    /** The page each row opens. */
+    view: PurchaseView;
 }) {
+    const navigate = useNavigate();
     return (
         <div className="space-y-4">
             {filters}
@@ -319,13 +307,17 @@ function PurchaseTable({
                                 const amount = p.approved_amount ?? p.approval_amount ?? p.estimated_total;
                                 const waiting = p.can.some((a) => !["cancel", "add_document", "edit", "delete"].includes(a));
                                 return (
-                                    <tr key={p.id} onClick={() => onOpen(p.id)} className={`cursor-pointer transition hover:bg-white/[0.03] ${waiting ? "bg-signal/[0.03]" : ""}`}>
+                                    <tr key={p.id} onClick={() => navigate(purchasePath(view, p.id))} className={`cursor-pointer transition hover:bg-white/[0.03] ${waiting ? "bg-signal/[0.03]" : ""}`}>
                                         <td className="whitespace-nowrap px-5 py-3 font-mono text-xs text-paper-soft">
                                             {p.reference ?? "—"}
                                             {p.order_number && <span className="block text-micro text-muted">{p.order_number}</span>}
                                         </td>
                                         <td className="px-3 py-3">
-                                            <p className="text-paper">{p.title}</p>
+                                            {/* The row is clickable; the link is the same way in for the keyboard. */}
+                                            <Link to={purchasePath(view, p.id)} onClick={(e) => e.stopPropagation()}
+                                                  className="text-paper underline-offset-2 hover:underline focus-visible:underline">
+                                                {p.title}
+                                            </Link>
                                             <p className="text-micro text-muted">
                                                 {full && `${p.requester.name ?? ""} · `}
                                                 {day(p.created_at)}
