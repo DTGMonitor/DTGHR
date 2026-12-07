@@ -30,18 +30,57 @@ transaction and is safe to re-run.
 
 ## Applying them
 
-### Option A — Supabase SQL editor (no tooling needed)
+Vercel ships the site within a minute of a merge to `main`, and nothing
+applies migrations on merge. So a pull request's migrations go live **before**
+it is merged.
+
+### The "Deploy database" button (the normal way)
+
+1. CI is green on the pull request, and its branch is up to date with `main`.
+2. GitHub → **Actions** → **Deploy database** → **Run workflow**. Under "Use
+   workflow from", pick the pull request's branch. Leave **Dry run** ticked.
+3. Read the log. "Migrations, live against this branch" should show only the
+   pull request's own versions as local-only, and "Preview the push" should
+   list just those.
+4. Run it again with **Dry run** unticked. Tick **Edge Functions** too if the
+   pull request changes `supabase/functions/`.
+5. Merge.
+
+A run tests the branch first (`npm run test:db`) and touches nothing on live
+if that fails. It also fails, applying nothing, when live holds a migration
+the branch doesn't have: bring the branch up to date with `main`.
+
+If it fails at "Link" with `Invalid access token`, the `SUPABASE_ACCESS_TOKEN`
+repository secret has lapsed. Generate a new token at
+supabase.com/dashboard/account/tokens and update the secret.
+
+### By hand, with the Supabase CLI (the fallback)
+
+Use this when the button can't do it, e.g. for a migration dated before one
+already live, which needs `--include-all`.
+
+`[db.migrations] enabled = false` in `config.toml` is on purpose (the local
+stack can't replay the migrations), but with it off `db push` skips
+everything. Switch it on for the push only, and never commit it. Since CLI v3,
+commands target the local stack unless given `--remote`.
+
+```bash
+# from the branch, up to date with main; enabled = true in [db.migrations]
+npx supabase@latest link --project-ref mapacifoqcybetzglhow
+npx supabase@latest migration list --remote      # only the expected versions local-only
+npx supabase@latest db push --remote --dry-run   # add --include-all for an out-of-order one
+npx supabase@latest db push --remote --skip-vault --yes
+npx supabase@latest migration list --remote
+git checkout supabase/config.toml
+```
+
+### Last resort: the Supabase SQL editor
 
 Open the SQL editor in the Supabase dashboard and paste each file in filename
 order, running one at a time. Stop at the first error rather than carrying on.
-
-### Option B — Supabase CLI
-
-```bash
-npm install -g supabase
-supabase link --project-ref mapacifoqcybetzglhow
-supabase db push
-```
+This doesn't record the versions in the migration history, so the button and
+the CLI will try to apply them again: record them with
+`supabase migration repair --status applied <version> --remote`.
 
 ### Checking them first
 
