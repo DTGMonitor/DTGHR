@@ -1,41 +1,46 @@
 name: Deploy database
 
-# Vercel deploys the site on every push to main. This deploys what the site
-# talks to: new migrations are applied to the Supabase database and the Edge
-# Functions are redeployed -- after the same database checks CI runs, so a
-# migration that fails them never reaches live.
+# A button, not a merge hook: Actions -> Deploy database -> Run workflow.
+#
+# Press it BEFORE merging a pull request that adds a migration, on that pull
+# request's branch (pick it under "Use workflow from"), once CI is green and
+# the branch is up to date with main. Vercel ships the site within a minute of
+# a merge, so the database has to be there first.
+#
+# A run tests the branch (npm run test:db), lists the migrations live is
+# missing and previews the push. Nothing is applied unless "Dry run" is
+# unticked. So: press once as a dry run and read the log, then press again
+# with "Dry run" unticked, then merge.
+#
+# An out-of-order migration (dated before one already live) needs
+# --include-all, which this does not offer: push that one by hand, as in
+# supabase/README.md.
 #
 # Repository secrets (Settings -> Secrets and variables -> Actions):
-#   SUPABASE_ACCESS_TOKEN  a personal access token (supabase.com/dashboard/account/tokens)
+#   SUPABASE_ACCESS_TOKEN  a personal access token (supabase.com/dashboard/account/tokens);
+#                          if a run fails at "Link" with "Invalid access token", it has lapsed
 #   SUPABASE_DB_PASSWORD   the database password (Project Settings -> Database)
 #   SUPABASE_PROJECT_ID    the project ref, e.g. mapacifoqcybetzglhow
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'supabase/migrations/**'
-      - 'supabase/functions/**'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run: list and preview only, apply nothing'
+        type: boolean
+        default: true
+      functions:
+        description: 'Also deploy every Edge Function (real runs only)'
+        type: boolean
+        default: false
 
+# One deploy at a time; a second press waits for the first.
 concurrency:
   group: supabase-deploy
   cancel-in-progress: false
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - run: npm run test:db
-
   deploy:
-    needs: test
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -43,13 +48,44 @@ jobs:
       SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Database tests
+        run: npm run test:db
+
+      # Pinned: CLI v3 changed what commands target by default. A new release
+      # must not change what this button does without a commit.
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
-      - run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
-      - name: Apply new migrations
-        run: supabase db push --password "$SUPABASE_DB_PASSWORD"
+          version: 3.5.0
+      - name: Link
+        run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
+
+      # The committed config.toml keeps migrations off, because they can't
+      # replay on a fresh local stack. With them off, db push skips everything.
+      # Switch them on in this runner's copy only; nothing is committed.
+      - name: Switch migrations on for this run
+        run: |
+          sed -i '/^\[db\.migrations\]/,/^\[/ s/^enabled = false/enabled = true/' supabase/config.toml
+          sed -n '/^\[db\.migrations\]/,/^\[db\.seed\]/p' supabase/config.toml | grep -q '^enabled = true'
+
+      - name: Migrations, live against this branch
+        run: supabase migration list --remote
+      # Fails, and applies nothing, if live holds a migration this branch lacks.
+      - name: Preview the push
+        run: supabase db push --remote --dry-run
+
+      - name: Apply the migrations
+        if: ${{ !inputs.dry_run }}
+        run: |
+          supabase db push --remote --skip-vault --yes
+          supabase migration list --remote
+
       - name: Deploy Edge Functions
+        if: ${{ !inputs.dry_run && inputs.functions }}
         run: |
           for dir in supabase/functions/*/; do
             name=$(basename "$dir")
