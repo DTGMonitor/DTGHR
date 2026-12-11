@@ -464,8 +464,8 @@ function TotalCells({ summary }: { summary: WorkingDaysSummary | undefined }) {
     const taken = summary?.annual_leave_taken ?? 0;
     const loading = summary?.public_holiday_loading ?? 0;
 
-    // A negative balance means leave was granted beyond the entitlement, which
-    // only a superuser can do. It should read as an exception, not an error.
+    // A negative balance means leave was granted beyond the entitlement, by
+    // whoever approved it. It should read as an exception, not an error.
     const leaveColour = hidden
         ? "text-muted"
         : leave < 0 ? "text-gold" : leave < 1 ? "text-danger" : "text-paper";

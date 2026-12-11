@@ -1,5 +1,7 @@
 import api from "@/lib/api";
 import type {
+    AnnualAfter,
+    PendingLeaveRequest,
     LeaveRequest,
     LeaveRequestDetail,
     LeaveBalance,
@@ -39,8 +41,11 @@ export const leaveService = {
         return api.get("/leaves/types");
     },
 
-    /** The days a request would take, counted as the server will count them. */
-    workingDays(start_date: string, end_date: string): Promise<{ data: { days: number } }> {
+    /** The days a request would take, and the annual balance it would leave. */
+    workingDays(
+        start_date: string,
+        end_date: string,
+    ): Promise<{ data: { days: number } & Partial<AnnualAfter> }> {
         return api.get("/leaves/working-days", { params: { start_date, end_date } });
     },
 
@@ -53,12 +58,17 @@ export const leaveService = {
         return api.get(`/leaves/${id}`);
     },
 
+    /** What a pending annual request would leave, for its owner and approvers. */
+    getRequestBalance(id: string): Promise<{ data: AnnualAfter }> {
+        return api.get(`/leaves/${id}/balance`);
+    },
+
     cancelRequest(id: string): Promise<{ data: LeaveRequest }> {
         return api.post(`/leaves/${id}/cancel`);
     },
 
     listPendingApprovals(params?: { page?: number; page_size?: number }): Promise<{
-        data: { items: LeaveRequest[]; total: number; page: number; page_size: number };
+        data: { items: PendingLeaveRequest[]; total: number; page: number; page_size: number };
     }> {
         return api.get("/leaves/pending-approvals", { params });
     },

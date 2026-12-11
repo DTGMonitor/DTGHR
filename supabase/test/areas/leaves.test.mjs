@@ -134,10 +134,14 @@ export default async ({ db, step, tx, people }) => {
 
     // --- submit ------------------------------------------------------------
 
-    await step("annual is checked against the year-end position", async () => {
-        await raises(() => submit(U.STAFF, { leave_type: "annual", start_date: "2026-10-01",
-            end_date: "2026-11-06", days_requested: 1 }),
-            /^Insufficient annual leave\. 24\.00 day\(s\) left at the end of 2026, 27 requested\.$/, "PT400");
+    await step("annual beyond the year-end position is accepted as pending", async () => {
+        const r = await submit(U.STAFF, { leave_type: "annual", start_date: "2026-10-01",
+            end_date: "2026-11-06", days_requested: 1 });
+        if (r.status !== "pending" || r.days_requested !== 27) throw new Error(JSON.stringify(r));
+        // 24 days at the end of 2026, less 27.
+        const row = (await queue(U.LEAD)).items.find((x) => x.id === r.id);
+        if (row.annual_after !== -3 || row.annual_after_at !== "2026-12-31") throw new Error(JSON.stringify(row));
+        await db.query(`delete from public.leave_requests where id = $1`, [r.id]);
     });
 
     await step("request validation answers 422", async () => {

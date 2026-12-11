@@ -237,6 +237,24 @@ function ProposalRow({
                 </p>
             )}
 
+            {/* What approving every day would leave. Only administrators are
+                sent it. */}
+            {canReview && (request.annual_after ?? []).length > 0 && (
+                <p className="mt-1.5 pl-6 text-[11px] text-muted">
+                    Annual leave if all days are approved:{" "}
+                    {request.annual_after!.map((a, i) => (
+                        <span key={a.employee_id}>
+                            {i > 0 && ", "}
+                            {employees.length > 1 && `${a.employee_name} `}
+                            <span className={a.balance < 0 ? "font-semibold text-gold" : "text-paper-soft"}>
+                                {a.balance.toFixed(2)}
+                            </span>
+                        </span>
+                    ))}{" "}
+                    at {formatDate(request.annual_after![0]!.as_at)}
+                </p>
+            )}
+
             {/* Per-day breakdown */}
             {expanded && (
                 <ul className="mt-2 space-y-1 pl-6">

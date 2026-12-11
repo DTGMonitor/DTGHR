@@ -328,8 +328,8 @@ export default function SchedulesPage() {
 
     /**
      * What the staged edits would cost in annual leave, netted against any AL
-     * day the same edit gives back. The backend is the authority; this only
-     * warns before the user submits and gets turned down.
+     * day the same edit gives back. Going below zero is allowed; this says
+     * so before the user submits, and whoever reviews it decides.
      */
     const stagedLeave = useMemo(() => {
         if (!myEmployeeId || staged.size === 0) return null;
@@ -869,7 +869,7 @@ export default function SchedulesPage() {
                     {stagedLeave !== null && (
                         <span
                             className={`text-[11px] font-medium ${stagedLeave.remaining < 0
-                                ? "text-danger"
+                                ? "text-gold"
                                 : "text-paper-soft"
                                 }`}
                             title="Annual leave this proposal would use, against the balance"
@@ -878,7 +878,7 @@ export default function SchedulesPage() {
                                 ? `${stagedLeave.net} leave day${stagedLeave.net === 1 ? "" : "s"}, `
                                 : ""}
                             {stagedLeave.remaining < 0
-                                ? `${Math.abs(stagedLeave.remaining).toFixed(1)} over your balance - ask a superuser`
+                                ? `${Math.abs(stagedLeave.remaining).toFixed(1)} below zero - your approver decides`
                                 : `${stagedLeave.remaining.toFixed(1)} left`}
                         </span>
                     )}

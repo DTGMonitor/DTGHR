@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { LeaveType, LeaveStatus } from "@/types/leave";
-import type { LeaveRequest, LeaveRequestDetail, LeaveBalance } from "@/types/leave";
+import type { AnnualAfter, LeaveRequest, LeaveRequestDetail, LeaveBalance, PendingLeaveRequest } from "@/types/leave";
 import Drawer from "@/components/ui/Drawer";
 import { useOpenParam } from "@/lib/useOpenParam";
 import { leaveService } from "@/services/leaveService";
@@ -126,6 +126,9 @@ function LeaveDetailPanel({
     onChanged: () => void;
 }) {
     const [req, setReq] = useState<LeaveRequestDetail | null>(null);
+    // The balance a pending annual request would leave. "failed" is said
+    // outright: somebody deciding should know the figure is missing.
+    const [after, setAfter] = useState<AnnualAfter | "failed" | null>(null);
     const [missing, setMissing] = useState(false);
     const [note, setNote] = useState("");
     const [busy, setBusy] = useState<"approve" | "reject" | "cancel" | null>(null);
@@ -136,6 +139,18 @@ function LeaveDetailPanel({
             const res = await leaveService.getRequest(id);
             setReq(res.data);
             setMissing(false);
+            if (
+                res.data.leave_type === LeaveType.ANNUAL &&
+                res.data.status === LeaveStatus.PENDING
+            ) {
+                try {
+                    setAfter((await leaveService.getRequestBalance(id)).data);
+                } catch {
+                    setAfter("failed");
+                }
+            } else {
+                setAfter(null);
+            }
         } catch {
             setMissing(true);
         }
@@ -143,6 +158,7 @@ function LeaveDetailPanel({
 
     useEffect(() => {
         setReq(null);
+        setAfter(null);
         void load();
     }, [load]);
 
@@ -267,6 +283,22 @@ function LeaveDetailPanel({
                             </dd>
                             <dt className="text-muted">Days</dt>
                             <dd className="text-paper">{req.days_requested}</dd>
+                            {after === "failed" ? (
+                                <>
+                                    <dt className="text-muted">Balance after</dt>
+                                    <dd className="text-danger">Could not be worked out. Reopen to try again.</dd>
+                                </>
+                            ) : (
+                                after?.annual_after != null &&
+                                after.annual_after_at && (
+                                    <>
+                                        <dt className="text-muted">Balance after</dt>
+                                        <dd className={after.annual_after < 0 ? "font-semibold text-gold" : "text-paper"}>
+                                            {after.annual_after.toFixed(2)} days at {longDate(after.annual_after_at)}
+                                        </dd>
+                                    </>
+                                )
+                            )}
                             <dt className="text-muted">Reason</dt>
                             <dd className="whitespace-pre-line text-paper">{req.reason || "—"}</dd>
                         </dl>
@@ -422,7 +454,7 @@ export default function LeavesPage() {
 
     const [balances, setBalances] = useState<LeaveBalance[]>([]);
     const [requests, setRequests] = useState<LeaveRequest[]>([]);
-    const [pendingApprovals, setPendingApprovals] = useState<LeaveRequest[]>([]);
+    const [pendingApprovals, setPendingApprovals] = useState<PendingLeaveRequest[]>([]);
     const [summary, setSummary] = useState<Record<string, Record<string, number>>>({});
 
     const [loadingBalances, setLoadingBalances] = useState(true);
@@ -700,6 +732,7 @@ export default function LeavesPage() {
                                     <th className="px-4 py-3">Type</th>
                                     <th className="px-4 py-3">Dates</th>
                                     <th className="px-4 py-3">Days</th>
+                                    <th className="px-4 py-3">Annual balance after</th>
                                     <th className="px-4 py-3 text-right">Actions</th>
                                 </tr>
                             </thead>
@@ -722,6 +755,26 @@ export default function LeavesPage() {
                                             {formatDate(req.start_date)} – {formatDate(req.end_date)}
                                         </td>
                                         <td className="px-4 py-3 text-paper-soft">{req.days_requested}d</td>
+                                        <td className="px-4 py-3">
+                                            {req.annual_after != null && req.annual_after_at ? (
+                                                <>
+                                                    <span
+                                                        className={
+                                                            req.annual_after < 0
+                                                                ? "font-semibold text-gold"
+                                                                : "text-paper-soft"
+                                                        }
+                                                    >
+                                                        {req.annual_after.toFixed(2)}
+                                                    </span>
+                                                    <span className="block text-xs text-muted">
+                                                        at {formatDate(req.annual_after_at)}
+                                                    </span>
+                                                </>
+                                            ) : (
+                                                <span className="text-muted">—</span>
+                                            )}
+                                        </td>
                                         <td className="px-4 py-3 text-right">
                                             {actionState?.id === req.id ? (
                                                 <div className="flex items-center justify-end gap-2">

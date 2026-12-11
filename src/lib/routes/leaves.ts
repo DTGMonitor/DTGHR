@@ -59,6 +59,10 @@ route("POST", "/leaves", ({ body }) => rpc("submit_leave_request", { p_payload: 
 
 route("GET", "/leaves/:id", ({ path }) => rpc("leaves_get", { p_id: path.id }));
 
+route("GET", "/leaves/:id/balance", ({ path }) =>
+    rpc("leaves_request_balance", { p_id: path.id }),
+);
+
 route("POST", "/leaves/:id/cancel", ({ path }) => rpc("cancel_leave_request", { p_id: path.id }));
 
 route("POST", "/leaves/:id/approve", ({ path, body }) =>

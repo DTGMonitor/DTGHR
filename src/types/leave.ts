@@ -40,6 +40,18 @@ export enum LeaveStatus {
     CANCELLED = "cancelled",
 }
 
+/**
+ * The annual balance a request would leave, and the date it is as at: 31
+ * December of the year it starts in. Null for founders, and once decided.
+ */
+export interface AnnualAfter {
+    annual_after: number | null;
+    annual_after_at: string | null;
+}
+
+/** A request in the approver's queue. The balance comes on annual leave only. */
+export type PendingLeaveRequest = LeaveRequest & Partial<AnnualAfter>;
+
 export interface LeaveRequest {
     id: string;
     employee_id: string;
