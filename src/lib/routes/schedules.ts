@@ -178,6 +178,15 @@ route("PUT", "/schedules/:id/cell", ({ path, body: b }) => {
     });
 });
 
+// What an edit would do to approved leave and the balance; saves nothing.
+route("POST", "/schedules/:id/edit-effect", ({ path, body: b }) => {
+    const r = body(b);
+    return rpc("schedules_edit_effect", {
+        p_schedule_id: path.id,
+        p_items: Array.isArray(r.items) ? r.items : [],
+    });
+});
+
 route("PUT", "/schedules/:id/assignments", ({ path, body: b }) => {
     const r = body(b);
     return rpc("save_schedule_assignments", {

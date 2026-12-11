@@ -10,6 +10,7 @@ import {
     ScheduleStatus,
     ShiftChangeStatus,
     SystemShiftCode,
+    type LeaveEditEffect,
     type ShiftChangeItem,
     type ShiftCode,
     type ShiftChangeRequest,
@@ -41,6 +42,8 @@ interface OpenCell {
     employeeId: string;
     iso: string;
     rect: DOMRect;
+    /** Set while the edit waits for a yes, because it affects leave. */
+    asking?: { code: ShiftCode | null; effects: LeaveEditEffect[] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -75,6 +78,12 @@ export default function SchedulesPage() {
     const [proposalReason, setProposalReason] = useState("");
 
     const [openCell, setOpenCell] = useState<OpenCell | null>(null);
+    /** A review that affects leave, held until it is confirmed or left. */
+    const [askingReview, setAskingReview] = useState<{
+        requestId: string;
+        review: ShiftChangeReview;
+        effects: LeaveEditEffect[];
+    } | null>(null);
     const [showApprovals, setShowApprovals] = useState(false);
     const [showPattern, setShowPattern] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
@@ -358,11 +367,38 @@ export default function SchedulesPage() {
         await loadInbox();
     }, [selectedId, loadDetail, loadInbox]);
 
-    const applyCell = async (code: ShiftCode | null) => {
+    /**
+     * Write the open cell, asking first when the edit takes a day off approved
+     * leave or moves an annual balance. The database works out the effect; it
+     * is only asked when there can be one, so an ordinary edit costs nothing.
+     */
+    const applyCell = async (code: ShiftCode | null, confirmed = false) => {
         if (!openCell || !selectedId) return;
+        const { employeeId, iso } = openCell;
+        const current = codes.get(`${employeeId}|${iso}`) ?? null;
+        const mayAffectLeave =
+            code === SystemShiftCode.AL ||
+            current === SystemShiftCode.AL ||
+            (detail?.leaves ?? []).some(
+                (l) => l.employee_id === employeeId && l.start_date <= iso && iso <= l.end_date,
+            );
         setBusy(true);
         setError("");
         try {
+            if (mayAffectLeave && !confirmed) {
+                const { data: effects } = await scheduleService.editEffect(selectedId, [
+                    { employee_id: employeeId, date: iso, shift_code: code },
+                ]);
+                if (effects.length > 0) {
+                    // Closed or moved on meanwhile: that was going back.
+                    setOpenCell((open) =>
+                        open?.employeeId === employeeId && open.iso === iso
+                            ? { ...open, asking: { code, effects } }
+                            : open,
+                    );
+                    return;
+                }
+            }
             await scheduleService.setCell(selectedId, {
                 employee_id: openCell.employeeId,
                 date: openCell.iso,
@@ -443,10 +479,36 @@ export default function SchedulesPage() {
         }
     };
 
-    const reviewChange = async (requestId: string, review: ShiftChangeReview) => {
+    const reviewChange = async (
+        requestId: string,
+        review: ShiftChangeReview,
+        confirmed = false,
+    ) => {
         setBusyRequestId(requestId);
         setError("");
         try {
+            // The days being approved, asked about as one edit: moving an AL
+            // day is a day back and a day taken.
+            const request = inbox.find((r) => r.id === requestId);
+            const approving = new Set(review.approved_item_ids ?? []);
+            const items = (request?.items ?? [])
+                .filter((i) => approving.has(i.id))
+                .map((i) => ({
+                    employee_id: i.employee_id,
+                    date: i.date,
+                    shift_code: i.requested_code,
+                }));
+            if (!confirmed && request && items.length > 0) {
+                const { data: effects } = await scheduleService.editEffect(
+                    request.schedule_id,
+                    items,
+                );
+                if (effects.length > 0) {
+                    setAskingReview({ requestId, review, effects });
+                    return;
+                }
+            }
+            setAskingReview(null);
             const { data } = await scheduleService.reviewChange(requestId, review);
             const approved = data.items.filter(
                 (i) => i.status === ShiftChangeStatus.APPROVED,
@@ -670,7 +732,13 @@ export default function SchedulesPage() {
                     requests={inbox}
                     canReview={isAdmin}
                     busyId={busyRequestId}
-                    onReview={reviewChange}
+                    asking={askingReview}
+                    onConfirm={() => {
+                        if (askingReview)
+                            void reviewChange(askingReview.requestId, askingReview.review, true);
+                    }}
+                    onBack={() => setAskingReview(null)}
+                    onReview={(id, review) => void reviewChange(id, review)}
                     onWithdraw={withdrawChange}
                     onClose={() => setShowApprovals(false)}
                 />
@@ -924,7 +992,12 @@ export default function SchedulesPage() {
                     canApplyDirectly={isAdmin}
                     canEdit={isCellEditable(openCell.employeeId)}
                     busy={busy}
-                    onApply={applyCell}
+                    asking={openCell.asking ?? null}
+                    onConfirm={() => {
+                        if (openCell.asking) void applyCell(openCell.asking.code, true);
+                    }}
+                    onBack={() => setOpenCell({ ...openCell, asking: undefined })}
+                    onApply={(code) => void applyCell(code)}
                     onStage={stageCell}
                     onUnstage={unstageCell}
                     onClose={() => setOpenCell(null)}
