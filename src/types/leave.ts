@@ -63,6 +63,17 @@ export interface LeaveRequestDetail extends LeaveRequest {
     is_mine: boolean;
     can_review: boolean;
     can_cancel: boolean;
+    /** Days changed on the roster after the approval. */
+    changed_days: LeaveDayChange[];
+}
+
+export interface LeaveDayChange {
+    date: string;
+    from_code: string;
+    /** Null when the day was cleared. */
+    to_code: string | null;
+    changed_by_name: string | null;
+    changed_at: string;
 }
 
 export interface LeaveRequestListResponse {
