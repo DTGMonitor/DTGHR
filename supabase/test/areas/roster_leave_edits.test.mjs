@@ -348,7 +348,9 @@ export default async ({ db, step, tx, people }) => {
         await db.query(`update public.shift_assignments set shift_code = 'D' where employee_id = $1 and date = '2033-06-07'`, [E.OTHER]);
 
         const dir = join(import.meta.dirname, "..", "..", "migrations");
-        const sql = readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith("_roster_edits_over_leave.sql"))), "utf8");
+        const sql = readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith("_roster_edits_over_leave.sql"))), "utf8")
+            // A Windows checkout may give the file CRLF endings.
+            .replace(/\r\n/g, "\n");
         for (const run of ["first", "second"]) {
             // The repair alone: replaying the whole file would undo later redefinitions.
             const a = sql.indexOf("do $$\ndeclare\n    n int;"), b = sql.indexOf("\n$$;", a);
