@@ -321,6 +321,9 @@ export default async ({ db, step, tx, people }) => {
         const a = await register("LAP", "ThinkPad");
         await assign(a.id, E.BUDI);
         await respond(BUDI, a.id, true);
+        // Its own clock tick: PGlite's clock is coarse, and Budi's answer must come
+        // before Ana's holder_since.
+        await new Promise((r) => setTimeout(r, 5));
         await assign(a.id, E.ANA);
         const mine = await get(ANA, a.id);
         if (kinds(mine) !== "transferred") throw new Error(kinds(mine));
