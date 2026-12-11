@@ -377,7 +377,7 @@ await step("leave balances: annual only, computed on read", async () => {
     if (annual.year_end !== "2026-12-31") throw new Error(`year_end ${annual.year_end}`);
 });
 
-await step("submitting leave checks the balance", async () => {
+await step("submitting leave creates a pending request", async () => {
     const r = await tx(RINA, `select public.submit_leave_request(
         '{"leave_type":"annual","start_date":"2026-09-20","end_date":"2026-09-22","days_requested":3,"reason":"trip"}'::jsonb) j`);
     if (r.rows[0].j.status !== "pending") throw new Error(`status ${r.rows[0].j.status}`);
@@ -394,14 +394,11 @@ await step("an overlapping request is refused", async () => {
     }
 });
 
-await step("over-drawing the balance is refused", async () => {
-    try {
-        await tx(RINA, `select public.submit_leave_request(
-            '{"leave_type":"annual","start_date":"2026-11-20","end_date":"2027-03-31","days_requested":1}'::jsonb)`);
-        throw new Error("expected a raise");
-    } catch (e) {
-        if (!/Insufficient annual leave/.test(e.message)) throw new Error(`wrong error: ${e.message}`);
-    }
+await step("over-drawing the balance is left to the approver", async () => {
+    const r = (await tx(RINA, `select public.submit_leave_request(
+        '{"leave_type":"annual","start_date":"2026-11-20","end_date":"2027-03-31","days_requested":1}'::jsonb) j`)).rows[0].j;
+    if (r.status !== "pending") throw new Error(`status ${r.status}`);
+    await tx(RINA, `select public.cancel_leave_request($1::uuid)`, [r.id]);
 });
 
 await step("approving deducts, cancelling restores", async () => {

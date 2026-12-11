@@ -424,21 +424,22 @@ export default async ({ db, step, tx, people }) => {
             "PT403", /No employee profile linked/);
     });
 
-    await step("the annual-leave cap counts approved requests as well as AL cells", async () => {
+    await step("a proposal may take annual leave below zero; approved requests count in what it leaves", async () => {
         // Bintang joined 1 Jan 2029: two days accrued by 28 Feb, both spent by
         // an approved request in January. The roster has no AL cells at all.
         await db.exec(`insert into public.leave_requests
             (id, employee_id, leave_type, start_date, end_date, days_requested, status)
             values ('5cf00000-0000-0000-0000-000000000001','${E.OFFICE}','annual',
                     '2029-01-10','2029-01-11', 2, 'approved')`);
-        await expectError(() => tx(U.OFFICE, `select public.propose_shift_changes($1::uuid, $2::jsonb, null)`, [FEB,
-            JSON.stringify([{ employee_id: E.OFFICE, date: "2029-02-05", requested_code: "AL" }])]),
-            "P0001", /^Not enough annual leave: 1 day\(s\) requested but only 0 left\. Ask a superuser if this is urgent\.$/);
         const w = (await detail(DIRECTOR)).working_days.find((x) => x.employee_id === E.OFFICE);
         if (Number(w.annual_leave_days) !== 0) throw new Error(`balance ${w.annual_leave_days}`);
-        // A superuser may still book past it.
-        await tx(DIRECTOR, `select public.propose_shift_changes($1::uuid, $2::jsonb, null)`, [FEB,
-            JSON.stringify([{ employee_id: E.OFFICE, date: "2029-02-05", requested_code: "AL" }])]);
+        const own = (await tx(U.OFFICE, `select public.propose_shift_changes($1::uuid, $2::jsonb, null) j`, [FEB,
+            JSON.stringify([{ employee_id: E.OFFICE, date: "2029-02-05", requested_code: "AL" }])])).rows[0].j;
+        if (own.status !== "pending" || own.annual_after.length !== 0) throw new Error(JSON.stringify(own));
+        const seen = (await tx(DIRECTOR, `select public.list_change_requests('pending', $1::uuid) j`, [FEB]))
+            .rows[0].j.find((r) => r.id === own.id).annual_after;
+        if (seen.length !== 1 || seen[0].balance !== -1 || seen[0].as_at !== "2029-02-28")
+            throw new Error(JSON.stringify(seen));
     });
 
     await step("review: approve and reject the same item is a 422; unknown ids are named", async () => {

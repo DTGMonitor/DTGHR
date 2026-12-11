@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { LeaveType } from "@/types/leave";
-import type { LeaveBalance, LeaveTypeOption } from "@/types/leave";
+import type { AnnualAfter, LeaveBalance, LeaveTypeOption } from "@/types/leave";
 import { leaveService, type LeaveRequestCreateData } from "@/services/leaveService";
 
 interface Props {
@@ -24,6 +24,14 @@ const GROUP_TITLES: Record<LeaveTypeOption["group"], string> = {
     special: "Special leave",
 };
 
+/** "31 December 2026" */
+const longDate = (iso: string) =>
+    new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+    });
+
 export default function LeaveRequestModal({ balances, onClose, onSubmitted }: Props) {
     const [form, setForm] = useState({
         leave_type: LeaveType.ANNUAL,
@@ -34,6 +42,7 @@ export default function LeaveRequestModal({ balances, onClose, onSubmitted }: Pr
     });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [after, setAfter] = useState<Partial<AnnualAfter> | null>(null);
     const [types, setTypes] = useState<LeaveTypeOption[]>([]);
 
     useEffect(() => {
@@ -49,10 +58,12 @@ export default function LeaveRequestModal({ balances, onClose, onSubmitted }: Pr
      * The days come from the server: it reads the person's roster (a Break
      * costs nothing, a weekend day shift costs a day) and, for a month not
      * rostered yet, Monday to Friday less national holidays. It is the same
-     * count the request is charged at.
+     * count the request is charged at. The annual balance it would leave
+     * comes with them, and is the figure the approver will see.
      */
     useEffect(() => {
         const { start_date, end_date } = form;
+        setAfter(null);
         if (!start_date || !end_date || end_date < start_date) {
             setForm((prev) => ({ ...prev, days_requested: 0 }));
             return;
@@ -61,7 +72,9 @@ export default function LeaveRequestModal({ balances, onClose, onSubmitted }: Pr
         void leaveService
             .workingDays(start_date, end_date)
             .then((res) => {
-                if (!stale) setForm((prev) => ({ ...prev, days_requested: res.data.days }));
+                if (stale) return;
+                setForm((prev) => ({ ...prev, days_requested: res.data.days }));
+                setAfter(res.data);
             })
             .catch(() => {
                 if (!stale) setForm((prev) => ({ ...prev, days_requested: 0 }));
@@ -230,6 +243,32 @@ export default function LeaveRequestModal({ balances, onClose, onSubmitted }: Pr
                             <span className="text-paper-soft">Working days</span>
                             <span className="font-semibold text-paper">{form.days_requested} days</span>
                         </div>
+
+                        {/* What it would leave. Below zero is the approver's
+                            decision, so it is said and never blocks. */}
+                        {form.leave_type === LeaveType.ANNUAL &&
+                            form.days_requested > 0 &&
+                            after?.annual_after != null &&
+                            after.annual_after_at && (
+                                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm">
+                                    <div className="flex items-center justify-between gap-4">
+                                        <span className="text-paper-soft">
+                                            Balance after this, at {longDate(after.annual_after_at)}
+                                        </span>
+                                        <span
+                                            className={`font-semibold ${after.annual_after < 0 ? "text-gold" : "text-paper"}`}
+                                        >
+                                            {after.annual_after.toFixed(2)} days
+                                        </span>
+                                    </div>
+                                    {after.annual_after < 0 && (
+                                        <p className="mt-1.5 text-xs text-gold">
+                                            This takes your annual leave below zero. You can still send
+                                            it; your approver decides.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
 
                         {/* Reason */}
                         <div>

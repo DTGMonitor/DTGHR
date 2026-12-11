@@ -102,6 +102,16 @@ export interface ShiftChangeRequest {
     reviewed_at: string | null;
     created_at: string;
     items: ShiftChangeItem[];
+    /**
+     * Each person's annual balance at the end of the period if every pending
+     * day is approved. Filled in for administrators, on proposals adding AL.
+     */
+    annual_after?: {
+        employee_id: string;
+        employee_name: string;
+        balance: number;
+        as_at: string;
+    }[];
 }
 
 export interface PublicHoliday {
