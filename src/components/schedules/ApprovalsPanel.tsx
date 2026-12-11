@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import {
     ShiftChangeStatus,
+    type LeaveEditEffect,
     type ShiftChangeItem,
     type ShiftChangeRequest,
 } from "@/types/schedule";
 import type { ShiftChangeReview } from "@/services/scheduleService";
+import LeaveEditWarning from "./LeaveEditWarning";
 import { ShiftChip } from "./ShiftLegend";
 
 interface Props {
@@ -12,6 +14,10 @@ interface Props {
     /** Superusers review; everyone else just watches their own queue. */
     canReview: boolean;
     busyId: string | null;
+    /** A review that affects leave, waiting for a yes. */
+    asking: { requestId: string; effects: LeaveEditEffect[] } | null;
+    onConfirm: () => void;
+    onBack: () => void;
     onReview: (id: string, review: ShiftChangeReview) => void;
     onWithdraw: (id: string) => void;
     onClose: () => void;
@@ -45,6 +51,9 @@ export default function ApprovalsPanel({
     requests,
     canReview,
     busyId,
+    asking,
+    onConfirm,
+    onBack,
     onReview,
     onWithdraw,
     onClose,
@@ -79,6 +88,9 @@ export default function ApprovalsPanel({
                             request={request}
                             canReview={canReview}
                             busy={busyId === request.id}
+                            effects={asking?.requestId === request.id ? asking.effects : null}
+                            onConfirm={onConfirm}
+                            onBack={onBack}
                             onReview={onReview}
                             onWithdraw={onWithdraw}
                         />
@@ -95,12 +107,18 @@ function ProposalRow({
     request,
     canReview,
     busy,
+    effects,
+    onConfirm,
+    onBack,
     onReview,
     onWithdraw,
 }: {
     request: ShiftChangeRequest;
     canReview: boolean;
     busy: boolean;
+    effects: LeaveEditEffect[] | null;
+    onConfirm: () => void;
+    onBack: () => void;
     onReview: (id: string, review: ShiftChangeReview) => void;
     onWithdraw: (id: string) => void;
 }) {
@@ -182,7 +200,7 @@ function ProposalRow({
                     {STATUS_LABELS[request.status] ?? request.status}
                 </span>
 
-                {canReview && pendingItems.length > 0 && (
+                {canReview && pendingItems.length > 0 && !effects && (
                     <div className="flex items-center gap-2">
                         <input
                             value={note}
@@ -226,6 +244,18 @@ function ProposalRow({
                 )}
             </div>
 
+            {effects && (
+                <div className="mt-2 max-w-md pl-6">
+                    <LeaveEditWarning
+                        effects={effects}
+                        confirmLabel="Approve"
+                        busy={busy}
+                        onBack={onBack}
+                        onConfirm={onConfirm}
+                    />
+                </div>
+            )}
+
             {request.reason && (
                 <p className="mt-1.5 pl-6 text-[11px] italic text-paper-soft">
                     “{request.reason}”
@@ -244,7 +274,8 @@ function ProposalRow({
                         <ItemRow
                             key={item.id}
                             item={item}
-                            canReview={canReview}
+                            // Not while asking: the question is about these days.
+                            canReview={canReview && !effects}
                             accepted={accepted.has(item.id)}
                             onToggle={() => toggle(item.id)}
                             multiEmployee={employees.length > 1}

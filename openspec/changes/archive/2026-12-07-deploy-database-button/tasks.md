@@ -17,5 +17,5 @@
 ## 3. Ship
 
 - [x] 3.1 Push the branch and hand over the compare link and the pull request description
-- [ ] 3.2 After the merge, from `main`: press "Deploy database" as a dry run. `supabase link` passes, and the list shows nothing local-only
-- [ ] 3.3 On archive, the archive rides with the next pull request that has real changes
+- [x] 3.2 After the merge, from `main`: press "Deploy database" as a dry run. `supabase link` passes, and the list shows nothing local-only
+- [x] 3.3 On archive, the archive rides with the next pull request that has real changes

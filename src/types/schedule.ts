@@ -161,6 +161,31 @@ export interface LeaveOverlay {
     end_date: string;
 }
 
+/** What a roster edit would do to one person's approved leave and balance. */
+export interface LeaveEditEffect {
+    employee_id: string;
+    employee_name: string;
+    /** As at the end of the period, like the Annual column. Null for founders. */
+    balance_before: number | null;
+    balance_after: number | null;
+    /** The approved leave the edit takes days off. */
+    leaves: {
+        id: string;
+        leave_type: string;
+        start_date: string;
+        end_date: string;
+        days: {
+            date: string;
+            from_code: ShiftCode | null;
+            to_code: ShiftCode | null;
+            /** Annual leave on a cleared day: the request still counts. */
+            still_charged: boolean;
+        }[];
+    }[];
+    /** Days set to AL that no approved annual request covers. */
+    unrequested_days: string[];
+}
+
 export interface WorkScheduleListResponse {
     items: WorkSchedule[];
     total: number;

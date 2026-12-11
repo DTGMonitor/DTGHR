@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useShiftCodes } from "@/lib/useShiftCodes";
-import type { ShiftChangeItem, ShiftCode } from "@/types/schedule";
+import type { LeaveEditEffect, ShiftChangeItem, ShiftCode } from "@/types/schedule";
+import LeaveEditWarning from "./LeaveEditWarning";
 import { ShiftChip } from "./ShiftLegend";
 
 interface Props {
@@ -16,6 +17,10 @@ interface Props {
     /** Whether this user may touch this cell at all. */
     canEdit: boolean;
     busy: boolean;
+    /** The edit affects leave: what it would do, until confirmed or left. */
+    asking: { code: ShiftCode | null; effects: LeaveEditEffect[] } | null;
+    onConfirm: () => void;
+    onBack: () => void;
     onApply: (code: ShiftCode | null) => void;
     onStage: (code: ShiftCode | null) => void;
     onUnstage: () => void;
@@ -41,6 +46,9 @@ export default function CellEditor({
     canApplyDirectly,
     canEdit,
     busy,
+    asking,
+    onConfirm,
+    onBack,
     onApply,
     onStage,
     onUnstage,
@@ -146,7 +154,22 @@ export default function CellEditor({
                 </div>
             )}
 
-            {!canEdit ? (
+            {asking ? (
+                <>
+                    <p className="mb-2 flex items-center gap-1.5 text-[11px] text-paper-soft">
+                        <ShiftChip code={currentCode} />
+                        <span aria-hidden>&rarr;</span>
+                        <ShiftChip code={asking.code} />
+                    </p>
+                    <LeaveEditWarning
+                        effects={asking.effects}
+                        confirmLabel="Change it"
+                        busy={busy}
+                        onBack={onBack}
+                        onConfirm={onConfirm}
+                    />
+                </>
+            ) : !canEdit ? (
                 <p className="text-[11px] text-muted">
                     You can only change your own row.
                 </p>

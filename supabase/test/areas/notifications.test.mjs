@@ -141,9 +141,11 @@ export default async ({ db, step, tx, people }) => {
         await db.query(`update public.app_settings set value = 'https://hr.example.test/' where key = 'public_site_url'`);
         // The in-app migration and the finance rules after it, as the live
         // database has them. 20260926001300 can no longer be replayed on top
-        // (notifications_recipients changed shape).
+        // (notifications_recipients changed shape). The last one redefines
+        // leaves_get, which phase 3 would otherwise put back.
         for (const f of ["20261007000100_in_app_notifications.sql", "20261008000100_finance_cc_in_app.sql",
-                         "20261009000100_notifications_phase_3.sql"])
+                         "20261009000100_notifications_phase_3.sql",
+                         "20261211000100_roster_edits_over_leave.sql"])
             await db.exec(readFileSync(join(import.meta.dirname, "..", "..", "migrations", f), "utf8"));
         const old = await db.query(`select count(*)::int n from pg_proc
             where proname = 'notifications_enqueue' and pg_get_function_identity_arguments(oid) like '%text[]%'`);
@@ -674,6 +676,14 @@ export default async ({ db, step, tx, people }) => {
         await db.query(`delete from public.finance_requests where id = $1`, [f.id]);
     });
 
+    // Replaying phase 3 puts its leaves_get back over the later one.
+    const restoreLater = async () => {
+        const { readFileSync } = await import("node:fs");
+        const { join } = await import("node:path");
+        await db.exec(readFileSync(join(import.meta.dirname, "..", "..", "migrations",
+            "20261211000100_roster_edits_over_leave.sql"), "utf8"));
+    };
+
     await step("notifications: existing rows are backfilled with needs_action", async () => {
         const { readFileSync } = await import("node:fs");
         const { join } = await import("node:path");
@@ -683,6 +693,7 @@ export default async ({ db, step, tx, people }) => {
                     '{"tone":"danger","headline":"x","link":{"label":"x","path":"/"}}', false) returning id`, [U.STAFF])).id;
         await db.exec(readFileSync(join(import.meta.dirname, "..", "..", "migrations",
             "20261009000100_notifications_phase_3.sql"), "utf8"));
+        await restoreLater();
         eq((await one(`select needs_action from public.notifications where id = $1`, [id])).needs_action, true, "backfilled");
     });
 
@@ -701,6 +712,7 @@ export default async ({ db, step, tx, people }) => {
             eq(await url(), "https://hr.example.test", "a chosen address is kept");
         } finally {
             await db.query(`update public.app_settings set value = 'https://dtghr-fe.vercel.app' where key = 'public_site_url'`);
+            await restoreLater();
         }
     });
 

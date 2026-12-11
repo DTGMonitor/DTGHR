@@ -291,6 +291,18 @@ function LeaveDetailPanel({
                                         )}
                                     </li>
                                 )}
+                                {/* What happened to it on the roster since: the
+                                    roster, not the request, is what is charged. */}
+                                {(req.changed_days ?? []).map((c) => (
+                                    <li key={c.date}>
+                                        <p className="text-paper">
+                                            {longDate(c.date)} changed on the roster from {c.from_code} to{" "}
+                                            {c.to_code ?? "blank"}
+                                            {c.changed_by_name ? ` by ${c.changed_by_name}` : ""}
+                                        </p>
+                                        <p className="font-mono text-micro text-muted">{stamp(c.changed_at)}</p>
+                                    </li>
+                                ))}
                             </ol>
                         </div>
                     </>

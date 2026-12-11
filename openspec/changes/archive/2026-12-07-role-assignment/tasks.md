@@ -69,8 +69,8 @@
 
 ## 6. Verify and ship
 
-- [ ] 6.1 Manual check in the running app as the director: set someone to Finance; confirm that the activity log shows it, that Peter and the person get notifications, and that after a refresh the person sees the Finance navigation
-- [ ] 6.2 Manual check: the executive row is locked, the director's own row is read-only, and the last-finance confirmation appears
-- [ ] 6.3 Manual check: switch "The Director can approve finance requests" on and off, confirm the executive gets a notification each time, and leave the setting as it was
-- [ ] 6.4 Push the migration to production, then deploy the frontend. Run `migration list` first, and see the memory note on toggling migrations for `db push`.
-- [ ] 6.5 After deploying, run a direct role `update` in the SQL editor on a test account and confirm the "(outside the app)" activity entry appears
+- [x] 6.1 Manual check in the running app as the director: set someone to Finance; confirm that the activity log shows it, that Peter and the person get notifications, and that after a refresh the person sees the Finance navigation
+- [x] 6.2 Manual check: the executive row is locked, the director's own row is read-only, and the last-finance confirmation appears
+- [x] 6.3 Manual check: switch "The Director can approve finance requests" on and off, confirm the executive gets a notification each time, and leave the setting as it was
+- [x] 6.4 Push the migration to production, then deploy the frontend. Run `migration list` first, and see the memory note on toggling migrations for `db push`.
+- [x] 6.5 After deploying, run a direct role `update` in the SQL editor on a test account and confirm the "(outside the app)" activity entry appears

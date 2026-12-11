@@ -2,6 +2,7 @@ import api from "@/lib/api";
 import type {
     ScheduleEmployee,
     PublicHoliday,
+    LeaveEditEffect,
     ShiftChangeRequest,
     ShiftChangeStatus,
     ShiftAssignment,
@@ -140,6 +141,17 @@ export const scheduleService = {
         data: ShiftCellUpdate,
     ): Promise<{ data: ShiftAssignment | null }> {
         return api.put(`/schedules/${id}/cell`, data);
+    },
+
+    /**
+     * Superuser: what these edits would do to approved leave and the annual
+     * balance. Saves nothing; an empty list means there is nothing to ask.
+     */
+    editEffect(
+        id: string,
+        items: ShiftCellUpdate[],
+    ): Promise<{ data: LeaveEditEffect[] }> {
+        return api.post(`/schedules/${id}/edit-effect`, { items });
     },
 
     /** Anyone: propose a change; it only lands once a superuser approves. */
